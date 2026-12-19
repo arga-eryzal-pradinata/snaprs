@@ -1,0 +1,25 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Prepare asset
+        run: copy target\release\snaprs.exe SnapRS.exe
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SnapRS.exe
+          generate_release_notes: true

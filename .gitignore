@@ -1,0 +1,7 @@
+/target
+/SnapRS.exe
+*.pdb
+
+# Local tool folders
+.freebuff/
+.cloud-attachments/
