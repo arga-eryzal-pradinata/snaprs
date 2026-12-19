@@ -5,6 +5,29 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Custom SnapRS logo used for the tray icon, window icons, and exe icon.
+- **How to use** guide window, shown once on first launch and from the tray menu.
+- First-step hint, tooltips, active-tool highlight, selection size, and short
+  confirmation toasts in the capture overlay.
+- Short move/close hint when a pin window opens.
+- Error dialog when screen capture fails.
+- Single-instance guard for the tray hub.
+
+### Changed
+
+- The resident tray hub is now a small process with no graphics context
+  (about 11 MB idle instead of over 100 MB).
+- The capture overlay, pin window, and guide run as short-lived child
+  processes that exit when their window closes.
+- Switched eframe to the OpenGL (glow) renderer with built-in fonts only,
+  removing wgpu, system font scanning, and accesskit.
+- Pin windows now open at the top-left of the screen, sized 1:1 to the image.
+- A new crop resets the annotation layer.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

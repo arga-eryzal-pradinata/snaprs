@@ -9,11 +9,14 @@
 //! annotated crop to the clipboard, the Save button writes a PNG.
 //! `Esc` cancels.
 //!
-//! The overlay runs as a deferred child viewport of the resident hub
-//! (see `main.rs`); `CaptureApp::draw` is called for every frame of
-//! that viewport.
+//! The overlay runs as its own short-lived process (`SnapRS.exe
+//! --capture`) started by the resident hub (see `main.rs`).
 
-use egui::{Color32, Event, Key, Pos2, Rect, Stroke, StrokeKind, TextureHandle};
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align2, Color32, Event, FontId, Key, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
+};
 use image::{
     codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, Rgba, RgbaImage,
 };
@@ -65,6 +68,10 @@ pub struct CaptureApp {
     /// Screen-space rect of the toolbar (from the previous frame), so
     /// clicks on it do not start a drawing drag.
     toolbar_rect: Option<Rect>,
+    /// Short message shown at the bottom, with its expiry time.
+    toast: Option<(String, Instant)>,
+    /// When set, the overlay closes at this instant (after a toast).
+    close_at: Option<Instant>,
     /// Set when the overlay should close after this frame.
     done: bool,
 }
@@ -90,6 +97,8 @@ impl CaptureApp {
             revision: 0,
             preview_rev: 0,
             toolbar_rect: None,
+            toast: None,
+            close_at: None,
             done: false,
         }
     }
@@ -99,10 +108,19 @@ impl CaptureApp {
         self.done
     }
 
-    /// Ask the hub to close this overlay after the current frame.
+    /// Ask the overlay to close after the current frame.
     fn finish(&mut self, ctx: &egui::Context) {
         self.done = true;
-        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        ctx.request_repaint();
+    }
+
+    /// Show a short toast; when `close` is true, close after it fades.
+    fn show_toast(&mut self, text: &str, seconds: f32, close: bool) {
+        let until = Instant::now() + Duration::from_secs_f32(seconds);
+        self.toast = Some((text.to_string(), until));
+        if close {
+            self.close_at = Some(until);
+        }
     }
 
     /// Convert a point-space rectangle to physical image pixels.
@@ -140,36 +158,61 @@ impl CaptureApp {
     }
 
     /// Copy the current (annotated) crop to the clipboard.
-    fn do_copy(&self) {
+    fn do_copy(&self) -> bool {
         let img = self.current_image();
-        if !img.as_raw().is_empty() {
-            let _ = clipboard::copy_image(&img);
+        if img.as_raw().is_empty() {
+            return false;
+        }
+        clipboard::copy_image(&img).is_ok()
+    }
+
+    /// Copy the crop and confirm with a short toast, then close.
+    fn copy_now(&mut self) {
+        if self.do_copy() {
+            self.show_toast("Copied to clipboard", 0.7, true);
+        } else {
+            self.show_toast("Copy failed - try Save PNG", 1.5, false);
         }
     }
 
     /// Save the current (annotated) crop as PNG via a file dialog.
-    fn do_save_png(&self) {
+    /// `None` when the dialog was cancelled.
+    fn do_save_png(&self) -> Option<bool> {
         let img = self.current_image();
         if img.as_raw().is_empty() {
-            return;
+            return None;
         }
         let path = FileDialog::new()
             .set_title("SnapRS: Save PNG")
             .add_filter("PNG image", &["png"])
             .set_file_name("snaprs.png")
             .save_file();
-        let Some(mut path) = path else { return };
+        let mut path = path?;
         // Make sure the extension is .png so the encoder is unambiguous.
         if path.extension().map(|e| e != "png").unwrap_or(true) {
             path.set_extension("png");
         }
-        if let Ok(file) = std::fs::File::create(&path) {
-            let _ = PngEncoder::new(file).write_image(
-                img.as_raw(),
-                img.width(),
-                img.height(),
-                ExtendedColorType::Rgba8,
-            );
+        let Ok(file) = std::fs::File::create(&path) else {
+            return Some(false);
+        };
+        Some(
+            PngEncoder::new(file)
+                .write_image(
+                    img.as_raw(),
+                    img.width(),
+                    img.height(),
+                    ExtendedColorType::Rgba8,
+                )
+                .is_ok(),
+        )
+    }
+
+    /// Save the crop and confirm with a short toast.
+    fn save_now(&mut self) {
+        match self.do_save_png() {
+            None => {}
+            Some(true) => self.show_toast("Saved as PNG", 0.7, true),
+            Some(false) => self.show_toast("Save failed", 1.5, false),
         }
     }
 
@@ -181,83 +224,97 @@ impl CaptureApp {
         };
         let screen = ui.max_rect();
         // Below the selection, clamped to the screen; above if no room.
-        let est_h = 78.0;
-        let mut pos = Pos2::new(sel.min.x, sel.max.y + 6.0);
+        let est_h = 108.0;
+        let mut pos = Pos2::new(sel.min.x, sel.max.y + 8.0);
         if pos.y + est_h > screen.max.y {
-            pos = Pos2::new(sel.min.x, (sel.min.y - est_h).max(2.0));
+            pos = Pos2::new(sel.min.x, (sel.min.y - est_h).max(4.0));
         }
-        pos.x = pos.x.min(screen.max.x - 340.0).max(2.0);
+        pos.x = pos.x.min(screen.max.x - 460.0).max(4.0);
 
         let window = egui::Window::new("tools")
             .collapsible(false)
             .resizable(false)
             .title_bar(false)
             .current_pos(pos)
-            .min_size(egui::vec2(330.0, 70.0));
+            .min_size(egui::vec2(450.0, 96.0));
         let resp = window.show(ui.ctx(), |ui| {
             // Row 1: tools + color
             ui.horizontal(|ui| {
-                for (t, label) in [
-                    (Tool::Select, "Select"),
-                    (Tool::Rect, "Rect"),
-                    (Tool::Arrow, "Arrow"),
-                    (Tool::Text, "Text"),
-                    (Tool::Pixelate, "Pixelate"),
+                for (t, label, tip) in [
+                    (Tool::Select, "Select", "Drag to select a new area"),
+                    (Tool::Rect, "Rect", "Drag on the selected area to draw a rectangle"),
+                    (Tool::Arrow, "Arrow", "Drag on the selected area to draw an arrow"),
+                    (Tool::Text, "Text", "Click on the selected area to place the text"),
+                    (Tool::Pixelate, "Pixelate", "Drag on the selected area to blur it"),
                 ] {
                     if ui
-                        .add_sized(
-                            egui::vec2(56.0, 22.0),
-                            egui::Button::new(label).small(),
-                        )
+                        .selectable_label(self.tool == t, label)
+                        .on_hover_text(tip)
                         .clicked()
                     {
                         self.tool = t;
                     }
                 }
                 ui.separator();
-                ui.color_edit_button_srgba(&mut self.color);
+                ui.color_edit_button_srgba(&mut self.color)
+                    .on_hover_text("Annotation color");
             });
 
-            // Row 2: per-tool settings
+            // Row 2: per-tool settings and selection size
             ui.horizontal(|ui| {
                 match self.tool {
                     Tool::Pixelate => {
-                        ui.label("block");
+                        ui.label("Block size");
                         ui.add(
                             egui::Slider::new(&mut self.block_size, 2.0..=32.0).suffix(" px"),
                         );
                     }
                     Tool::Text => {
-                        ui.label("text");
-                        ui.text_edit_singleline(&mut self.text_draft);
+                        ui.label("Text");
+                        ui.add(egui::TextEdit::singleline(&mut self.text_draft).desired_width(120.0));
                         ui.add(egui::Slider::new(&mut self.font_size, 1.0..=12.0).suffix("x"));
                     }
-                    _ => {
-                        ui.label(match self.tool {
-                            Tool::Rect | Tool::Arrow => "Drag on the crop to draw",
-                            _ => "Drag on the crop to select a new region",
-                        });
+                    Tool::Select => {
+                        ui.label("Drag on the image to select a new area");
                     }
+                    Tool::Rect | Tool::Arrow => {
+                        ui.label("Drag on the selected area to draw");
+                    }
+                }
+                if let Some((_, _, w, h)) = self.crop_px {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(format!("{w} x {h} px"));
+                    });
                 }
             });
 
             // Row 3: actions
             ui.horizontal(|ui| {
-                if ui.button("Undo (Ctrl+Z)").clicked() {
+                if ui
+                    .add_enabled(
+                        !self.layer.is_empty(),
+                        egui::Button::new("Undo (Ctrl+Z)"),
+                    )
+                    .clicked()
+                {
                     self.layer.undo();
                     self.revision += 1;
                 }
-                if ui.button("Clear").clicked() {
+                if ui
+                    .add_enabled(!self.layer.is_empty(), egui::Button::new("Clear"))
+                    .clicked()
+                {
                     self.layer.clear();
                     self.revision += 1;
                 }
                 ui.separator();
-                if ui.button("Copy").clicked() {
-                    self.do_copy();
-                    self.finish(ui.ctx());
+                if ui.button("Copy (Enter)").clicked() {
+                    self.copy_now();
                 }
                 if ui.button("Save PNG").clicked() {
-                    self.do_save_png();
+                    self.save_now();
+                }
+                if ui.button("Cancel (Esc)").clicked() {
                     self.finish(ui.ctx());
                 }
             });
@@ -347,18 +404,36 @@ impl CaptureApp {
             .input(|i| i.viewport().inner_rect)
             .unwrap_or_else(|| ui.max_rect());
         let painter = ctx.layer_painter(egui::LayerId::background());
+        let now = Instant::now();
+
+        // Finish a pending close once its toast has expired.
+        if self.close_at.is_some_and(|at| now >= at) {
+            self.finish(&ctx);
+            return;
+        }
+        // Drop an expired informational toast.
+        if let Some((_, until)) = &self.toast {
+            if now >= *until {
+                self.toast = None;
+            }
+        }
 
         // The window manager asked to close (Alt+F4, system close).
         if ctx.input(|i| i.viewport().close_requested()) {
             self.finish(&ctx);
+            return;
         }
 
         // 1. The frozen screenshot, 1:1 with the monitor.
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         painter.image(self.texture.id(), screen, uv, Color32::WHITE);
 
-        // 2. This frame's input.
+        // 2. This frame's input (ignored while a closing toast shows).
+        let closing = self.close_at.is_some();
         let (press_pos, released, moved, cancel, copy, undo) = ctx.input(|i| {
+            if closing {
+                return (None, false, None, false, false, false);
+            }
             let press_pos = i.events.iter().find_map(|e| match e {
                 Event::PointerButton {
                     pos,
@@ -420,6 +495,10 @@ impl CaptureApp {
                             {
                                 self.crop_px = Some((x, y, w, h));
                                 self.crop_image = Some(crop);
+                                // A new area starts with a clean annotation layer.
+                                self.layer = annotate::AnnotationLayer::new();
+                                self.preview_tex = None;
+                                self.preview_rev = 0;
                                 self.revision += 1;
                             }
                         }
@@ -490,24 +569,83 @@ impl CaptureApp {
             painter.rect_stroke(sel, 0.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Middle);
         }
 
-        // 7. The floating toolbar (only once a crop exists).
+        // 7. First-step hint before anything is selected.
+        if self.selection.is_none() && !closing {
+            let rect = Rect::from_center_size(
+                Pos2::new(screen.center().x, screen.min.y + 96.0),
+                egui::vec2(430.0, 78.0),
+            );
+            painter.rect_filled(
+                rect,
+                14.0,
+                Color32::from_rgba_unmultiplied(12, 16, 26, 220),
+            );
+            painter.text(
+                Pos2::new(rect.center().x, rect.center().y - 12.0),
+                Align2::CENTER_CENTER,
+                "Drag to select an area",
+                FontId::proportional(20.0),
+                Color32::WHITE,
+            );
+            painter.text(
+                Pos2::new(rect.center().x, rect.center().y + 16.0),
+                Align2::CENTER_CENTER,
+                "Esc to cancel",
+                FontId::proportional(13.0),
+                Color32::from_gray(190),
+            );
+        }
+
+        // 8. The floating toolbar (only once a crop exists).
         if self.crop_px.is_some() {
             self.draw_toolbar(ui);
         }
 
-        // 8. Actions.
+        // 9. Toast message near the bottom.
+        if let Some((text, until)) = &self.toast {
+            let remain = until.saturating_duration_since(now);
+            if remain > Duration::ZERO {
+                let rect = Rect::from_center_size(
+                    Pos2::new(screen.center().x, screen.max.y - 80.0),
+                    egui::vec2(320.0, 46.0),
+                );
+                painter.rect_filled(
+                    rect,
+                    12.0,
+                    Color32::from_rgba_unmultiplied(12, 16, 26, 225),
+                );
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    text,
+                    FontId::proportional(16.0),
+                    Color32::WHITE,
+                );
+                ctx.request_repaint_after(remain);
+            }
+        }
+
+        // 10. Actions.
         if cancel {
             self.finish(&ctx);
             return;
         }
-        if copy {
-            self.do_copy();
-            self.finish(&ctx);
+        if copy && self.crop_px.is_some() {
+            self.copy_now();
         }
     }
 }
 
-/// Load `img` as an egui texture (shared with the pin window).
+impl eframe::App for CaptureApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+        if self.done {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+/// Load `img` as an egui texture.
 pub(crate) fn make_texture(ctx: &egui::Context, name: &str, img: &RgbaImage) -> TextureHandle {
     let (w, h) = (img.width(), img.height());
     let mut pixels = Vec::with_capacity((w as usize) * (h as usize));

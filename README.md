@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="SnapRS logo" width="128" height="128">
+  <img src="assets/logo.png" alt="SnapRS logo" width="128" height="128">
 </p>
 
 <h1 align="center">SnapRS</h1>
@@ -28,8 +28,8 @@ shapes and text, then copy it to the clipboard or save it as PNG. Press
 windows.
 
 There is no installer, no background service and no telemetry. The app runs
-from a single portable `SnapRS.exe`, sits in the system tray, and uses almost
-no CPU while idle.
+from a single portable `SnapRS.exe` and sits in the system tray. The resident
+tray process uses about 11 MB of RAM and almost no CPU while idle.
 
 ## Features
 
@@ -44,10 +44,19 @@ no CPU while idle.
 - **Pin window** with `Ctrl+P`: a frameless, always-on-top window that shows
   a screenshot 1:1. Drag anywhere on the image to move it; `Esc` closes it.
 - **System tray**: left click captures, right click opens a menu with
-  **Capture**, **Pin**, **Quit**, and the app version.
-- **Near-zero idle CPU**: the root window is 1x1 pixel, transparent and
-  click-through. The app only wakes up for a hotkey, tray click, or menu
-  click.
+  **Capture**, **Pin**, **How to use**, **Quit**, and the app version.
+- **Easy to start**: the **How to use** guide opens on first launch and is
+  always available from the tray menu.
+- **Clear overlay**: a hint shows the first step, tools have tooltips, the
+  active tool is highlighted, the selection size is shown, and Copy / Save
+  confirm with a short message.
+- **Low memory**: the hub is a tiny tray-only process (about 11 MB). The
+  capture overlay and pin window run in a short-lived process that exits when
+  the window closes.
+- **Near-zero idle CPU**: the hub has no graphics context and only wakes up
+  for a hotkey, tray click, or menu click.
+- **Custom logo and app icon**: the tray icon, window icons, and the
+  executable icon use the generated SnapRS logo.
 - **Single portable exe**: the release binary has no console window, no
   runtime dependencies, and no installer.
 
@@ -61,7 +70,8 @@ no CPU while idle.
 | Copy result | `Enter` or **Copy** in the toolbar |
 | Save result as PNG | **Save PNG** in the toolbar |
 | Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
-| Pin a screenshot | `Ctrl+P` or tray menu → **Pin** |
+| Pin a screenshot | `Ctrl+P` or tray menu → **Pin screen** |
+| Open the guide | Tray menu → **How to use** |
 | Move a pinned image | Drag the pinned image |
 | Close a pinned image | `Esc` |
 | Quit | Tray menu → **Quit** |
@@ -105,47 +115,55 @@ use the Windows GUI subsystem, so no console window opens.
 ## How it works
 
 ```
-Tray icon / hotkeys / tray menu        (tray-icon, global-hotkey)
+SnapRS.exe (hub process, no graphics context, ~11 MB)
+  tray icon · tray menu · global hotkeys · Win32 message loop
                 │
-                ▼  command queue (mpsc channel)
-          HubApp root window            (eframe / egui, 1x1 transparent)
-                │
-       ┌────────┴────────┐
-       ▼                 ▼
- Capture overlay     Pin window
- (deferred child     (deferred child
-  viewport)           viewport)
+                ▼  spawns the same exe with an argument
+   ┌────────────┼────────────┐
+   ▼            ▼            ▼
+ --capture    --pin        --help
+ overlay      pin window   guide window
+ (eframe)     (eframe)     (eframe)
 ```
 
-- **Hub window**: the `eframe` root window is a 1x1 transparent,
-  click-through, taskbar-less window. It keeps the egui event loop alive
-  without stealing focus at launch.
-- **Input sources**: global hotkeys, tray clicks, and tray menu events run
-  on their own threads. Each sends a `HubCommand` through an `mpsc` channel
-  and asks egui for a repaint.
-- **Child windows**: the capture overlay and pin window are deferred egui
-  viewports. The hub re-registers them on every root pass and drops their
-  state when they close.
-- **Capture**: the screenshot is taken with `xcap` of the primary monitor,
-  then shown 1:1 in a fullscreen borderless overlay.
+- **Hub process**: runs with no arguments. It owns the tray icon, the tray
+  menu, and the global hotkeys, and pumps a plain Win32 message loop. It
+  loads no egui and no OpenGL context, so its memory stays at about 11 MB.
+- **UI processes**: `--capture`, `--pin`, and `--help` each show one eframe
+  window. The hub starts them on demand; they exit when the window closes.
+  The graphics driver is only loaded while such a window is open.
+- **Single instance**: a named mutex stops a second hub from starting.
+- **Input sources**: global hotkeys, tray clicks, and tray menu events send a
+  command through an `mpsc` channel and wake the hub loop with a thread
+  message.
+- **Capture**: the `--capture` process takes the screenshot with `xcap`,
+  then shows it 1:1 in a fullscreen borderless overlay.
 - **Annotations**: shapes are stored as a simple list. The flattened crop
   is rebuilt only when the annotation list changes, not every frame.
-- **Clipboard**: the annotated crop is copied as raw RGBA pixels with
-  `arboard`.
+- **Pin**: `--pin` opens a frameless, always-on-top window at the top-left
+  of the screen, sized 1:1 to the image. Drag to move, `Esc` to close.
+- **Cycle**: `Enter` copies the annotated crop as raw RGBA pixels with
+  `arboard`; **Save PNG** writes the file with `image`. A short toast
+  confirms the action before the overlay closes.
 
 ### Project structure
 
 | Path | Purpose |
 | --- | --- |
-| `src/main.rs` | Entry point, tray icon, global hotkeys, hub app and viewport sync |
+| `src/main.rs` | Entry point: tray hub message loop, hotkeys, and the UI child processes |
 | `src/ui.rs` | Fullscreen capture overlay, selection, toolbar, copy and save |
 | `src/pin.rs` | Floating pin window (drag to move, `Esc` to close) |
+| `src/help.rs` | **How to use** guide window shown on first launch and from the tray |
 | `src/annotate.rs` | Annotation model and image flattening (rect, arrow, text, pixelate) |
 | `src/capture.rs` | Screen capture and crop helpers built on `xcap` |
 | `src/clipboard.rs` | Clipboard helpers built on `arboard` |
 | `src/lib.rs` | Library module exports |
-| `assets/logo.svg` | Project logo |
-| `.github/workflows/release.yml` | CI workflow that builds and publishes releases |
+| `build.rs` | Embeds the exe icon and version info (Windows resource) |
+| `assets/logo.png` | Project logo (512x512) |
+| `assets/icon.png` | App icon used for the tray and windows (256x256) |
+| `assets/icon.ico` | Executable icon (16 to 256 px) |
+| `.github/workflows/ci.yml` | CI: check, test, and clippy on push and pull request |
+| `.github/workflows/release.yml` | Builds and publishes `SnapRS.exe` on version tags |
 
 ## Hotkeys
 
@@ -185,6 +203,8 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full history.
 | Global hotkeys | `global-hotkey` 0.11 |
 | System tray icon and menu | `tray-icon` 0.28 |
 | Save-file dialog | `rfd` 0.18 |
+| Win32 message loop for the hub | `windows-sys` 0.61 |
+| Exe icon at build time | `winresource` 0.1 (build dependency) |
 
 Language: Rust (edition 2021).
 
@@ -196,6 +216,9 @@ Language: Rust (edition 2021).
 - Saved files are always PNG; other formats are not offered.
 - The executable is not code signed, so Windows SmartScreen may warn on first run.
 - No installer or auto-start option. Run `SnapRS.exe` manually or add it to Startup.
+- The overlay and pin windows need an OpenGL 2.0 graphics driver (normal on
+  Windows with a GPU driver installed).
+- The guide opens once automatically; after that, open it from the tray menu.
 
 ## License
 
