@@ -1,80 +1,193 @@
-# SnapRS
+<p align="center">
+  <img src="assets/logo.svg" alt="SnapRS logo" width="128" height="128">
+</p>
 
-Aplikasi tangkap layar ringan untuk Windows, ditulis 100% dengan **Rust**.
-Aplikasi tinggal di system tray, siap dipanggil kapan saja lewat hotkey.
+<h1 align="center">SnapRS</h1>
 
-## Fitur
+<p align="center">
+  A lightweight Windows screen capture and annotation tool, written in pure Rust.
+  It lives in the system tray and is always one hotkey away.
+</p>
 
-- **Tangkap layar penuh satu monitor** lewat hotkey global `Ctrl+Shift+S`.
-- **Anotasi langsung** pada gambar: kotak, panah, teks, dan pixelate.
-- **Salin ke clipboard** (`Enter` atau tombol Copy di toolbar) atau **simpan PNG**.
-- **Pin layar** (`Ctrl+P`): jendela melayang tanpa bingkai, selalu di atas,
-  bisa digeser dengan menyeret gambarnya; `Esc` untuk menutup.
-- **System tray**: klik kiri = tangkap layar, klik kanan = menu
-  Capture / Pin / Quit.
-- **Hemat CPU**: jendela utama hanya 1x1 piksel dan transparan; aplikasi hanya
-  bangun saat hotkey atau klik tray.
+<p align="center">
+  <a href="https://github.com/arga-eryzal-pradinata/snaprs/releases/latest"><img alt="GitHub release" src="https://img.shields.io/github/v/release/arga-eryzal-pradinata/snaprs?style=flat-square"></a>
+  <a href="https://github.com/arga-eryzal-pradinata/snaprs/actions/workflows/release.yml"><img alt="Release workflow" src="https://img.shields.io/github/actions/workflow/status/arga-eryzal-pradinata/snaprs/release.yml?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+  <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square">
+  <img alt="Rust edition 2021" src="https://img.shields.io/badge/rust-2021-orange?style=flat-square">
+</p>
 
-## Cara pakai
+---
 
-| Aksi | Cara |
+## Overview
+
+SnapRS is a small, single-binary screen capture tool for Windows. Press
+`Ctrl+Shift+S` to freeze the screen and select a region, annotate it with
+shapes and text, then copy it to the clipboard or save it as PNG. Press
+`Ctrl+P` to pin a screenshot as a floating window that stays on top of other
+windows.
+
+There is no installer, no background service and no telemetry. The app runs
+from a single portable `SnapRS.exe`, sits in the system tray, and uses almost
+no CPU while idle.
+
+## Features
+
+- **Full-monitor capture** with the global hotkey `Ctrl+Shift+S`, a left click
+  on the tray icon, or the tray menu.
+- **Capture overlay**: the screen freezes, drag to select a region, and the
+  area outside the selection is dimmed.
+- **Annotations**: rectangle, arrow, text, and pixelate. Undo with `Ctrl+Z`
+  (or the toolbar button), clear all annotations, pick any color.
+- **Copy or save**: `Enter` or the **Copy** button puts the annotated crop on
+  the clipboard; the **Save PNG** button opens a save dialog.
+- **Pin window** with `Ctrl+P`: a frameless, always-on-top window that shows
+  a screenshot 1:1. Drag anywhere on the image to move it; `Esc` closes it.
+- **System tray**: left click captures, right click opens a menu with
+  **Capture**, **Pin**, **Quit**, and the app version.
+- **Near-zero idle CPU**: the root window is 1x1 pixel, transparent and
+  click-through. The app only wakes up for a hotkey, tray click, or menu
+  click.
+- **Single portable exe**: the release binary has no console window, no
+  runtime dependencies, and no installer.
+
+## Usage
+
+| Action | How |
 | --- | --- |
-| Tangkap layar | `Ctrl+Shift+S` atau klik kiri ikon tray |
-| Pilih area | Seret kiri mouse di layar |
-| Batalkan | `Esc` |
-| Salin hasil | `Enter` atau tombol Copy di toolbar |
-| Pin gambar | `Ctrl+P` atau menu tray → Pin |
-| Keluar | Menu tray → Quit |
+| Capture screen | `Ctrl+Shift+S` or left click the tray icon |
+| Select a region | Drag with the left mouse button |
+| Cancel capture | `Esc` |
+| Copy result | `Enter` or **Copy** in the toolbar |
+| Save result as PNG | **Save PNG** in the toolbar |
+| Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
+| Pin a screenshot | `Ctrl+P` or tray menu → **Pin** |
+| Move a pinned image | Drag the pinned image |
+| Close a pinned image | `Esc` |
+| Quit | Tray menu → **Quit** |
 
-Ikon tray ada di area ikon tersembunyi (tombol `^` di dekat jam) bila
-tidak tampil langsung di taskbar. Buka Windows Settings → Personalization →
-Taskbar → Other system tray icons untuk menampilkannya permanen.
+The tray icon may be in the hidden icons area (the `^` button near the clock).
+To keep it visible, open **Windows Settings → Personalization → Taskbar →
+Other system tray icons** and turn SnapRS on.
 
-## Unduh dan instal
+## Download and install
 
-1. Buka halaman **Releases** di GitHub.
-2. Unduh `SnapRS.exe` dari rilis terbaru.
-3. Jalankan `SnapRS.exe`. Tidak perlu installer.
-   (Windows SmartScreen bisa menampilkan peringatan karena exe belum
-   ditandatangani; pilih *More info* → *Run anyway*.)
+1. Open the [Releases](https://github.com/arga-eryzal-pradinata/snaprs/releases) page.
+2. Download `SnapRS.exe` from the latest release.
+3. Run `SnapRS.exe`. No installer is needed.
 
-## Build dari sumber
+Windows SmartScreen may show a warning because the executable is not code
+signed yet. Choose **More info → Run anyway**.
 
-Prasyarat: Windows dan toolchain Rust stabil (rustup).
+## Build from source
+
+Requirements: Windows and a stable Rust toolchain (via [rustup](https://rustup.rs/)).
 
 ```sh
+git clone https://github.com/arga-eryzal-pradinata/snaprs.git
+cd snaprs
+
 cargo build --release
-# hasil: target/release/snaprs.exe
+# output: target/release/snaprs.exe
 ```
 
-Tes dan cek kualitas:
+Checks and tests:
 
 ```sh
 cargo check --release --all-targets
 cargo test
 ```
 
-## Versi
+The release profile is tuned for a small binary: `opt-level = "z"`, LTO,
+one codegen unit, panic abort, and stripped symbols. Release builds also
+use the Windows GUI subsystem, so no console window opens.
 
-Versi mengikuti [Semantic Versioning](https://semver.org/lang/id/):
-`MAJOR.MINOR.PATCH`.
+## How it works
 
-- Versi sumber tunggal ada di `Cargo.toml` (`version = "0.1.0"`).
-- Aplikasi membaca versi itu saat kompilasi dan menampilkannya di tooltip
-  tray serta menu tray (`SnapRS v0.1.0`).
-- Setiap rilis: ubah `version`, perbarui `CHANGELOG.md`, commit, lalu
-  buat tag `vX.Y.Z` dan push tag. Workflow GitHub Actions akan otomatis
-  membangun `SnapRS.exe` dan menempelkannya ke rilis GitHub.
+```
+Tray icon / hotkeys / tray menu        (tray-icon, global-hotkey)
+                │
+                ▼  command queue (mpsc channel)
+          HubApp root window            (eframe / egui, 1x1 transparent)
+                │
+       ┌────────┴────────┐
+       ▼                 ▼
+ Capture overlay     Pin window
+ (deferred child     (deferred child
+  viewport)           viewport)
+```
 
-## Teknologi
+- **Hub window**: the `eframe` root window is a 1x1 transparent,
+  click-through, taskbar-less window. It keeps the egui event loop alive
+  without stealing focus at launch.
+- **Input sources**: global hotkeys, tray clicks, and tray menu events run
+  on their own threads. Each sends a `HubCommand` through an `mpsc` channel
+  and asks egui for a repaint.
+- **Child windows**: the capture overlay and pin window are deferred egui
+  viewports. The hub re-registers them on every root pass and drops their
+  state when they close.
+- **Capture**: the screenshot is taken with `xcap` of the primary monitor,
+  then shown 1:1 in a fullscreen borderless overlay.
+- **Annotations**: shapes are stored as a simple list. The flattened crop
+  is rebuilt only when the annotation list changes, not every frame.
+- **Clipboard**: the annotated crop is copied as raw RGBA pixels with
+  `arboard`.
 
-- Bahasa: Rust (edition 2021)
-- GUI: `eframe`/`egui` 0.38
-- Tangkap layar: `xcap` 0.10
-- Gambar: `image` 0.25, clipboard: `arboard` 3.7
-- Hotkey global: `global-hotkey` 0.11
-- Tray: `tray-icon` 0.28, dialog simpan: `rfd` 0.18
+### Project structure
 
-## Lisensi
+| Path | Purpose |
+| --- | --- |
+| `src/main.rs` | Entry point, tray icon, global hotkeys, hub app and viewport sync |
+| `src/ui.rs` | Fullscreen capture overlay, selection, toolbar, copy and save |
+| `src/pin.rs` | Floating pin window (drag to move, `Esc` to close) |
+| `src/annotate.rs` | Annotation model and image flattening (rect, arrow, text, pixelate) |
+| `src/capture.rs` | Screen capture and crop helpers built on `xcap` |
+| `src/clipboard.rs` | Clipboard helpers built on `arboard` |
+| `src/lib.rs` | Library module exports |
+| `assets/logo.svg` | Project logo |
+| `.github/workflows/release.yml` | CI workflow that builds and publishes releases |
 
-MIT — lihat [LICENSE](LICENSE).
+## Hotkeys
+
+| Hotkey | Action |
+| --- | --- |
+| `Ctrl+Shift+S` | Open the capture overlay |
+| `Ctrl+P` | Open a pin window with a fresh screenshot |
+| `Esc` | Close the capture overlay or pin window |
+| `Enter` | Copy the annotated crop (inside capture overlay) |
+| `Ctrl+Z` | Undo the last annotation (inside capture overlay) |
+
+Hotkeys are global: they work while any other window has focus. They are
+registered in `src/main.rs`.
+
+## Versioning and releases
+
+Versioning follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
+
+- The single source of truth for the version is `Cargo.toml` (`version`).
+- At build time the version is compiled in with `env!("CARGO_PKG_VERSION")`
+  and shown in the tray tooltip and tray menu (`SnapRS v0.1.0`).
+- For each release: update `version` in `Cargo.toml`, update
+  [`CHANGELOG.md`](CHANGELOG.md), commit, then create and push a tag
+  `vX.Y.Z`. The GitHub Actions workflow builds `SnapRS.exe` and publishes
+  it to GitHub Releases automatically.
+
+See [`CHANGELOG.md`](CHANGELOG.md) for the full history.
+
+## Tech stack
+
+| Purpose | Crate |
+| --- | --- |
+| Windowing and immediate-mode UI | `eframe` / `egui` 0.38 |
+| Screen capture | `xcap` 0.10 |
+| Image processing and PNG encoding | `image` 0.25 |
+| Clipboard | `arboard` 3.7 |
+| Global hotkeys | `global-hotkey` 0.11 |
+| System tray icon and menu | `tray-icon` 0.28 |
+| Save-file dialog | `rfd` 0.18 |
+
+Language: Rust (edition 2021).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

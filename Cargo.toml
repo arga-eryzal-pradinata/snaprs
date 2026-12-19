@@ -6,6 +6,10 @@ description = "Lightweight Windows screen capture and instant annotator"
 license = "MIT"
 authors = ["argam"]
 readme = "README.md"
+repository = "https://github.com/arga-eryzal-pradinata/snaprs"
+homepage = "https://github.com/arga-eryzal-pradinata/snaprs"
+keywords = ["screenshot", "screen-capture", "tray", "egui", "windows"]
+categories = ["gui"]
 
 [dependencies]
 eframe = "0.38"
