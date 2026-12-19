@@ -188,6 +188,15 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full history.
 
 Language: Rust (edition 2021).
 
+## Limitations
+
+- Windows only. The tray, hotkeys, and capture code target Windows.
+- Captures the primary monitor only. Multi-monitor selection is not supported yet.
+- Hotkeys are fixed (`Ctrl+Shift+S`, `Ctrl+P`). There is no config file or settings window.
+- Saved files are always PNG; other formats are not offered.
+- The executable is not code signed, so Windows SmartScreen may warn on first run.
+- No installer or auto-start option. Run `SnapRS.exe` manually or add it to Startup.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

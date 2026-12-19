@@ -2,6 +2,7 @@
 name = "snaprs"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.96"
 description = "Lightweight Windows screen capture and instant annotator"
 license = "MIT"
 authors = ["argam"]

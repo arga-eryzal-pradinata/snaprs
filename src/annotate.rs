@@ -1,8 +1,8 @@
 //! Annotation model and software pixel flattening.
 //!
 //! Every coordinate in this module is a pixel relative to the top-left
-//! corner of the cropped image (see the rule in AGENTS.md). Flattening
-//! bakes a list of annotations into a copy of the crop:
+//! corner of the cropped image. Flattening bakes a list of annotations
+//! into a copy of the crop:
 //! `pixelate` first (it edits pixels), then `rect`, `arrow`, `text` in
 //! list order (they only add pixels on top).
 
@@ -472,7 +472,7 @@ mod tests {
                 WHITE
             }
         });
-        let outside_before = img.get_pixel(3, 3).clone();
+        let outside_before = *img.get_pixel(3, 3);
         apply_pixelate(&mut img, -5, -5, 20, 20, 3);
         assert_eq!(img.get_pixel(3, 3), &outside_before);
         // Block (0,0) is 3x3: two black columns + one white column,
