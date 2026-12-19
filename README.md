@@ -40,7 +40,11 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 - **Annotations**: rectangle, arrow, text, and pixelate. Undo with `Ctrl+Z`
   (or the toolbar button), clear all annotations, pick any color.
 - **Copy or save**: `Enter` or the **Copy** button puts the annotated crop on
-  the clipboard; the **Save PNG** button opens a save dialog.
+  the clipboard; the **Save PNG** button opens a save dialog. A short toast
+  confirms the action, then the overlay closes by itself.
+- **Clear exit**: `Esc` or **Cancel** closes the overlay and keeps no file.
+  If a copy or save fails, a toast says so and the overlay stays open, so
+  nothing is lost.
 - **Pin window** with `Ctrl+P`: a frameless, always-on-top window that shows
   a screenshot 1:1. Drag anywhere on the image to move it; `Esc` closes it.
 - **System tray**: left click captures, right click opens a menu with
@@ -66,15 +70,16 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 | --- | --- |
 | Capture screen | `Ctrl+Shift+S` or left click the tray icon |
 | Select a region | Drag with the left mouse button |
-| Cancel capture | `Esc` |
-| Copy result | `Enter` or **Copy** in the toolbar |
-| Save result as PNG | **Save PNG** in the toolbar |
+| Cancel capture | `Esc` or **Cancel (Esc)** in the toolbar |
+| Copy result | `Enter` or **Copy (Enter)** in the toolbar (closes after a short toast) |
+| Save result as PNG | **Save PNG** in the toolbar (closes after a short toast) |
+| Retry after a failure | The overlay stays open when Copy or Save fails |
 | Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
 | Pin a screenshot | `Ctrl+P` or tray menu → **Pin screen** |
 | Open the guide | Tray menu → **How to use** |
 | Move a pinned image | Drag the pinned image |
 | Close a pinned image | `Esc` |
-| Quit | Tray menu → **Quit** |
+| Quit | Tray menu → **Quit** (closes open SnapRS windows and the tray icon) |
 
 The tray icon may be in the hidden icons area (the `^` button near the clock).
 To keep it visible, open **Windows Settings → Personalization → Taskbar →
@@ -142,9 +147,13 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
   is rebuilt only when the annotation list changes, not every frame.
 - **Pin**: `--pin` opens a frameless, always-on-top window at the top-left
   of the screen, sized 1:1 to the image. Drag to move, `Esc` to close.
-- **Cycle**: `Enter` copies the annotated crop as raw RGBA pixels with
-  `arboard`; **Save PNG** writes the file with `image`. A short toast
-  confirms the action before the overlay closes.
+- **Copy and save**: `Enter` copies the annotated crop as raw RGBA pixels
+  with `arboard`; **Save PNG** writes the file with `image`. A short toast
+  confirms the action before the overlay closes. On failure the toast says
+  what failed and the overlay stays open.
+- **Quit**: the tray **Quit** item stops the message loop, closes any open
+  capture, pin or guide process, and removes the tray icon before the hub
+  exits.
 
 ### Project structure
 
@@ -159,9 +168,15 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
 | `src/clipboard.rs` | Clipboard helpers built on `arboard` |
 | `src/lib.rs` | Library module exports |
 | `build.rs` | Embeds the exe icon and version info (Windows resource) |
+| `examples/make_icon.rs` | Logo generator: draws the assets below with `cargo run --example make_icon` |
 | `assets/logo.png` | Project logo (512x512) |
 | `assets/icon.png` | App icon used for the tray and windows (256x256) |
 | `assets/icon.ico` | Executable icon (16 to 256 px) |
+
+The logo and icons are generated, not drawn by hand. To change the logo, edit
+`examples/make_icon.rs` and run `cargo run --example make_icon` from the
+project root. It writes `assets/logo.png`, `assets/icon.png`, and
+`assets/icon.ico`.
 | `.github/workflows/ci.yml` | CI: check, test, and clippy on push and pull request |
 | `.github/workflows/release.yml` | Builds and publishes `SnapRS.exe` on version tags |
 
@@ -184,7 +199,7 @@ Versioning follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATC
 
 - The single source of truth for the version is `Cargo.toml` (`version`).
 - At build time the version is compiled in with `env!("CARGO_PKG_VERSION")`
-  and shown in the tray tooltip and tray menu (`SnapRS v0.1.0`).
+  and shown in the tray tooltip and tray menu (`SnapRS v0.2.0`).
 - For each release: update `version` in `Cargo.toml`, update
   [`CHANGELOG.md`](CHANGELOG.md), commit, then create and push a tag
   `vX.Y.Z`. The GitHub Actions workflow builds `SnapRS.exe` and publishes

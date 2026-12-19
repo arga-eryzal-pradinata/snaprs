@@ -28,8 +28,7 @@ use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, PostQuitMessage, PostThreadMessageW, TranslateMessage, MSG,
-    WM_APP,
+    DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_APP,
 };
 
 use snaprs::{capture, help, pin, ui};
@@ -186,41 +185,54 @@ fn run_hub() -> Result<(), String> {
     // Plain Win32 message loop: pumps the tray icon window and our
     // wake-up messages. No window, no OpenGL, no egui in this process.
     let mut capture_child: Option<Child> = None;
+    let mut other_children: Vec<Child> = Vec::new();
+    let mut running = true;
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    loop {
+    while running {
         let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
         if ret <= 0 {
             break;
         }
-        if msg.message == WM_HUB {
-            while let Ok(cmd) = rx.try_recv() {
-                match cmd {
-                    HubCommand::Capture => spawn_capture(&mut capture_child),
-                    HubCommand::Pin => spawn_ui("--pin"),
-                    HubCommand::Help => spawn_ui("--help"),
-                    HubCommand::Quit => {
-                        unsafe { PostQuitMessage(0) };
-                        break;
-                    }
-                }
-            }
-        } else {
+        if msg.message != WM_HUB {
             unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            continue;
+        }
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                HubCommand::Capture => spawn_capture(&mut capture_child),
+                HubCommand::Pin => spawn_ui("--pin", &mut other_children),
+                HubCommand::Help => spawn_ui("--help", &mut other_children),
+                HubCommand::Quit => {
+                    running = false;
+                    break;
+                }
+            }
         }
     }
 
+    // Quit cleanly: close the UI children, then remove the tray icon.
+    if let Some(child) = capture_child.as_mut() {
+        stop_child(child);
+    }
+    for child in other_children.iter_mut() {
+        stop_child(child);
+    }
+    let _ = tray.set_visible(false);
     drop(tray);
     drop(hotkeys);
     Ok(())
 }
 
-/// Start a UI child process for `arg` (`--pin` or `--help`).
-fn spawn_ui(arg: &str) {
+/// Start a UI child process for `arg` (`--pin` or `--help`) and track it.
+fn spawn_ui(arg: &str, children: &mut Vec<Child>) {
+    children.retain_mut(|child| child.try_wait().ok().flatten().is_none());
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe).arg(arg).spawn();
+        if let Ok(child) = Command::new(exe).arg(arg).spawn() {
+            children.push(child);
+        }
     }
 }
 
@@ -230,10 +242,17 @@ fn spawn_capture(slot: &mut Option<Child>) {
         if child.try_wait().ok().flatten().is_none() {
             return;
         }
+        *slot = None;
     }
     if let Ok(exe) = std::env::current_exe() {
         *slot = Command::new(exe).arg("--capture").spawn().ok();
     }
+}
+
+/// Close a UI child process and wait until it is gone.
+fn stop_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// True on the first launch only; creates the marker file.
