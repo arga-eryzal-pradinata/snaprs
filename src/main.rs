@@ -13,25 +13,25 @@
 //!
 //! `Ctrl+Shift+S` (or a left click on the tray icon) opens the capture
 //! overlay; `Ctrl+P` opens a pin window; the tray menu offers Capture,
-//! Pin, How to use and Quit.
+//! Pin, How to use, Settings, and Quit. Hotkeys are configurable.
 
-use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::{mpsc, Arc};
 
 use eframe::NativeOptions;
 use egui::ViewportBuilder;
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_APP,
+    DispatchMessageW, GetMessageW, PostThreadMessageW, SetTimer, TranslateMessage, MSG, WM_APP,
+    WM_TIMER,
 };
 
-use snaprs::{capture, help, pin, ui};
+use snaprs::{capture, config, help, pin, settings, ui};
 
 /// App version, read from `Cargo.toml`.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -42,11 +42,15 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 /// Thread message used to wake the hub loop when a command arrives.
 const WM_HUB: u32 = WM_APP + 1;
 
+/// Win32 timer id used to reload hotkeys once a settings window closes.
+const RELOAD_TIMER: usize = 1;
+
 /// What a hotkey, tray click or menu click asked the hub to do.
 enum HubCommand {
     Capture,
     Pin,
     Help,
+    Settings,
     Quit,
 }
 
@@ -71,6 +75,7 @@ fn main() -> Result<(), String> {
         Some("--capture") => run_capture(),
         Some("--pin") => run_pin(),
         Some("--help") => run_help(),
+        Some("--settings") => run_settings(),
         _ => run_hub(),
     }
 }
@@ -92,39 +97,38 @@ fn run_hub() -> Result<(), String> {
         tid: unsafe { GetCurrentThreadId() },
     };
 
-    // Global hotkeys: Ctrl+Shift+S captures, Ctrl+P pins.
+    // Global hotkeys from the user's settings (Ctrl+Shift+S and Ctrl+P by
+    // default). The handler compares against the current ids in `active`,
+    // so replacing the hotkeys at runtime needs only a pointer swap.
     let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-    let capture_hk = HotKey::new(
-        Some(Modifiers::CONTROL | Modifiers::SHIFT),
-        Code::KeyS,
-    );
-    let pin_hk = HotKey::new(Some(Modifiers::CONTROL), Code::KeyP);
-    hotkeys.register(capture_hk).map_err(|e| e.to_string())?;
-    hotkeys.register(pin_hk).map_err(|e| e.to_string())?;
-    let capture_id = capture_hk.id();
-    let pin_id = pin_hk.id();
+    let (mut loaded, mut load_warning) = load_settings();
+    let mut active = register_hotkeys(&hotkeys, &loaded)?;
+    let active_handler: Arc<std::sync::Mutex<ActiveHotkeys>> =
+        Arc::new(std::sync::Mutex::new(active.clone()));
     {
         let waker = waker.clone();
+        let active_handler = active_handler.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
             if event.state != HotKeyState::Pressed {
                 return;
             }
-            let cmd = if event.id == capture_id {
-                HubCommand::Capture
-            } else if event.id == pin_id {
-                HubCommand::Pin
-            } else {
-                return;
+            let a = active_handler.lock().ok();
+            let cmd = match a.as_deref() {
+                Some(a) if event.id == a.capture_id => Some(HubCommand::Capture),
+                Some(a) if event.id == a.pin_id => Some(HubCommand::Pin),
+                _ => None,
             };
-            waker.send(cmd);
+            if let Some(cmd) = cmd {
+                waker.send(cmd);
+            }
         }));
     }
 
     // Tray icon and menu.
-    let capture_item =
-        MenuItem::with_id("capture", "Capture (Ctrl+Shift+S)", true, None);
-    let pin_item = MenuItem::with_id("pin", "Pin screen (Ctrl+P)", true, None);
+    let capture_item = MenuItem::with_id("capture", "", true, None);
+    let pin_item = MenuItem::with_id("pin", "", true, None);
     let help_item = MenuItem::with_id("help", "How to use", true, None);
+    let settings_item = MenuItem::with_id("settings", "Settings...", true, None);
     let quit_item = MenuItem::with_id("quit", "Quit", true, None);
     let version_item =
         MenuItem::with_id("version", format!("SnapRS v{VERSION}"), false, None);
@@ -133,6 +137,7 @@ fn run_hub() -> Result<(), String> {
         &capture_item,
         &pin_item,
         &help_item,
+        &settings_item,
         &separator,
         &version_item,
         &quit_item,
@@ -143,11 +148,10 @@ fn run_hub() -> Result<(), String> {
         // Left click must capture, not open the menu.
         .with_menu_on_left_click(false)
         .with_icon(load_tray_icon()?)
-        .with_tooltip(format!(
-            "SnapRS v{VERSION} - Ctrl+Shift+S: capture, Ctrl+P: pin"
-        ))
+        .with_tooltip(desired_tooltip(&loaded, load_warning.as_deref()))
         .build()
         .map_err(|e| e.to_string())?;
+    refresh_menu_labels(&capture_item, &pin_item, &loaded);
 
     {
         let waker = waker.clone();
@@ -156,6 +160,7 @@ fn run_hub() -> Result<(), String> {
                 "capture" => HubCommand::Capture,
                 "pin" => HubCommand::Pin,
                 "help" => HubCommand::Help,
+                "settings" => HubCommand::Settings,
                 _ => HubCommand::Quit,
             };
             waker.send(cmd);
@@ -185,6 +190,8 @@ fn run_hub() -> Result<(), String> {
     // Plain Win32 message loop: pumps the tray icon window and our
     // wake-up messages. No window, no OpenGL, no egui in this process.
     let mut capture_child: Option<Child> = None;
+    // Settings windows, tracked so the hub can reload hotkeys when they close.
+    let mut settings_children: Vec<Child> = Vec::new();
     let mut other_children: Vec<Child> = Vec::new();
     let mut running = true;
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -194,9 +201,33 @@ fn run_hub() -> Result<(), String> {
             break;
         }
         if msg.message != WM_HUB {
+            let is_reload_tick = msg.message == WM_TIMER && msg.wParam == RELOAD_TIMER;
             unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+            if is_reload_tick {
+                let (next, warning) = load_settings();
+                load_warning = warning;
+                let re_registered = match register_hotkeys(&hotkeys, &next) {
+                    Ok(new_active) => {
+                        unregister_old(&hotkeys, &active);
+                        active = new_active;
+                        if let Ok(mut handler) = active_handler.lock() {
+                            *handler = active.clone();
+                        }
+                        refresh_menu_labels(&capture_item, &pin_item, &next);
+                        loaded = next;
+                        true
+                    }
+                    Err(e) => {
+                        eprintln!("SnapRS: could not apply new hotkeys: {e}");
+                        false
+                    }
+                };
+                if re_registered {
+                    let _ = tray.set_tooltip(Some(desired_tooltip(&loaded, load_warning.as_deref())));
+                }
             }
             continue;
         }
@@ -205,6 +236,16 @@ fn run_hub() -> Result<(), String> {
                 HubCommand::Capture => spawn_capture(&mut capture_child),
                 HubCommand::Pin => spawn_ui("--pin", &mut other_children),
                 HubCommand::Help => spawn_ui("--help", &mut other_children),
+                HubCommand::Settings => {
+                    // One settings window at a time; a second click focuses
+                    // nothing but is harmless.
+                    settings_children.retain_mut(|c| c.try_wait().ok().flatten().is_none());
+                    if settings_children.is_empty() {
+                        spawn_ui("--settings", &mut settings_children);
+                        // Check back shortly: hotkeys apply once it closes.
+                        unsafe { SetTimer(std::ptr::null_mut(), RELOAD_TIMER, 1500, None) };
+                    }
+                }
                 HubCommand::Quit => {
                     running = false;
                     break;
@@ -217,6 +258,9 @@ fn run_hub() -> Result<(), String> {
     if let Some(child) = capture_child.as_mut() {
         stop_child(child);
     }
+    for child in settings_children.iter_mut() {
+        stop_child(child);
+    }
     for child in other_children.iter_mut() {
         stop_child(child);
     }
@@ -224,6 +268,70 @@ fn run_hub() -> Result<(), String> {
     drop(tray);
     drop(hotkeys);
     Ok(())
+}
+
+/// The ids the hotkey event handler currently maps to an action.
+#[derive(Clone)]
+struct ActiveHotkeys {
+    capture_id: u32,
+    pin_id: u32,
+    /// Registered hotkeys, kept so they can be unregistered on reload.
+    capture: HotKey,
+    pin: HotKey,
+}
+
+/// Register `capture` and `pin` on `manager` and return them.
+fn register_hotkeys(
+    manager: &GlobalHotKeyManager,
+    settings: &config::Settings,
+) -> Result<ActiveHotkeys, String> {
+    manager.register(settings.capture).map_err(|e| e.to_string())?;
+    if let Err(e) = manager.register(settings.pin) {
+        let _ = manager.unregister(settings.capture);
+        return Err(e.to_string());
+    }
+    Ok(ActiveHotkeys {
+        capture_id: settings.capture.id(),
+        pin_id: settings.pin.id(),
+        capture: settings.capture,
+        pin: settings.pin,
+    })
+}
+
+/// Unregister a previous set of hotkeys (best effort).
+fn unregister_old(manager: &GlobalHotKeyManager, old: &ActiveHotkeys) {
+    let _ = manager.unregister(old.capture);
+    let _ = manager.unregister(old.pin);
+}
+
+/// Load settings, falling back to defaults with a warning on parse errors.
+fn load_settings() -> (config::Settings, Option<String>) {
+    let settings = config::Settings::load();
+    let warning = if settings.is_valid() {
+        None
+    } else {
+        Some("capture and pin hotkeys are identical; using defaults".to_string())
+    };
+    (settings, warning)
+}
+
+/// Update the tray menu items and tooltip to match `settings`.
+fn refresh_menu_labels(capture_item: &MenuItem, pin_item: &MenuItem, settings: &config::Settings) {
+    capture_item.set_text(format!("Capture ({})", config::hotkey_label(&settings.capture)));
+    pin_item.set_text(format!("Pin screen ({})", config::hotkey_label(&settings.pin)));
+}
+
+/// The tray tooltip, showing the active hotkeys and any load warning.
+fn desired_tooltip(settings: &config::Settings, warning: Option<&str>) -> String {
+    let base = format!(
+        "SnapRS v{VERSION} - {}: capture, {}: pin",
+        config::hotkey_label(&settings.capture),
+        config::hotkey_label(&settings.pin)
+    );
+    match warning {
+        Some(w) => format!("{base}\n{w}"),
+        None => base,
+    }
 }
 
 /// Start a UI child process for `arg` (`--pin` or `--help`) and track it.
@@ -257,10 +365,9 @@ fn stop_child(child: &mut Child) {
 
 /// True on the first launch only; creates the marker file.
 fn first_run() -> bool {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("SnapRS");
+    let Ok(dir) = config::config_dir() else {
+        return false;
+    };
     let marker = dir.join("welcomed");
     if marker.exists() {
         return false;
@@ -366,6 +473,31 @@ fn run_help() -> Result<(), String> {
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             Ok(Box::new(help::HelpApp::new()) as Box<dyn eframe::App>)
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Show the settings window (hotkeys and auto-start).
+fn run_settings() -> Result<(), String> {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("SnapRS - Settings")
+        .with_inner_size(egui::vec2(520.0, 340.0))
+        .with_min_inner_size(egui::vec2(480.0, 300.0))
+        .with_resizable(false);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let native = NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "SnapRS - Settings",
+        native,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
+            Ok(Box::new(settings::SettingsApp::new()) as Box<dyn eframe::App>)
         }),
     )
     .map_err(|e| e.to_string())

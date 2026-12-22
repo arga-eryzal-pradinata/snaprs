@@ -48,7 +48,11 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 - **Pin window** with `Ctrl+P`: a frameless, always-on-top window that shows
   a screenshot 1:1. Drag anywhere on the image to move it; `Esc` closes it.
 - **System tray**: left click captures, right click opens a menu with
-  **Capture**, **Pin**, **How to use**, **Quit**, and the app version.
+  **Capture**, **Pin**, **How to use**, **Settings**, **Quit**, and the app version.
+- **Configurable hotkeys**: change the capture and pin shortcuts from the
+  Settings window. `Ctrl+Shift+S` and `Ctrl+P` are the defaults.
+- **Auto-start on login**: an optional per-user Run entry so SnapRS starts
+  with Windows.
 - **Easy to start**: the **How to use** guide opens on first launch and is
   always available from the tray menu.
 - **Clear overlay**: a hint shows the first step, tools have tooltips, the
@@ -76,6 +80,7 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 | Retry after a failure | The overlay stays open when Copy or Save fails |
 | Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
 | Pin a screenshot | `Ctrl+P` or tray menu → **Pin screen** |
+| Change hotkeys or auto-start | Tray menu → **Settings...** |
 | Open the guide | Tray menu → **How to use** |
 | Move a pinned image | Drag the pinned image |
 | Close a pinned image | `Esc` |
@@ -163,6 +168,9 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
 | `src/ui.rs` | Fullscreen capture overlay, selection, toolbar, copy and save |
 | `src/pin.rs` | Floating pin window (drag to move, `Esc` to close) |
 | `src/help.rs` | **How to use** guide window shown on first launch and from the tray |
+| `src/settings.rs` | Settings window: edit hotkeys and auto-start |
+| `src/config.rs` | Load/save user settings (`%LOCALAPPDATA%\SnapRS\config.txt`) |
+| `src/autostart.rs` | Auto-start Run registry value (`HKCU\...\Run`) |
 | `src/annotate.rs` | Annotation model and image flattening (rect, arrow, text, pixelate) |
 | `src/capture.rs` | Screen capture and crop helpers built on `xcap` |
 | `src/clipboard.rs` | Clipboard helpers built on `arboard` |

@@ -5,6 +5,25 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **Settings window** (tray menu → **Settings...**): edit the capture and pin
+  hotkeys and toggle auto-start. Settings are saved to
+  `%LOCALAPPDATA%\SnapRS\config.txt`.
+- **Auto-start on login**: an optional per-user Run registry entry
+  (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) so SnapRS starts
+  with Windows.
+- The hub reloads the hotkeys when the settings window closes, and the tray
+  menu labels and tooltip show the active hotkeys.
+
+### Changed
+
+- Hotkeys are no longer fixed; `Ctrl+Shift+S` and `Ctrl+P` are just the
+  defaults and can be changed in Settings.
+- The tray menu gains a **Settings...** item.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

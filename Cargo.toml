@@ -1,6 +1,6 @@
 [package]
 name = "snaprs"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.96"
 description = "Lightweight Windows screen capture and instant annotator"
@@ -26,6 +26,7 @@ rfd = "0.18"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

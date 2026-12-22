@@ -79,10 +79,16 @@ impl eframe::App for HelpApp {
             ui.label(
                 RichText::new(
                     "SnapRS stays in the system tray. Right-click the tray icon for \
-                     Capture, Pin, How to use, and Quit.",
+                     Capture, Pin, How to use, Settings, and Quit.",
                 )
                 .small()
                 .color(Color32::from_gray(160)),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Hotkeys are shown by default; change them in Settings.")
+                    .small()
+                    .color(Color32::from_gray(160)),
             );
 
             ui.add_space(12.0);
