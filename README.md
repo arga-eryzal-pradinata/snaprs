@@ -33,8 +33,9 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 
 ## Features
 
-- **Full-monitor capture** with the global hotkey `Ctrl+Shift+S`, a left click
-  on the tray icon, or the tray menu.
+- **Full-desktop capture** with the global hotkey `Ctrl+Shift+S`, a left click
+  on the tray icon, or the tray menu. The overlay spans every monitor, so a
+  region can cross screen edges.
 - **Capture overlay**: the screen freezes, drag to select a region, and the
   area outside the selection is dimmed.
 - **Annotations**: rectangle, arrow, text, and pixelate. Undo with `Ctrl+Z`
@@ -234,11 +235,15 @@ Language: Rust (edition 2021).
 ## Limitations
 
 - Windows only. The tray, hotkeys, and capture code target Windows.
-- Captures the primary monitor only. Multi-monitor selection is not supported yet.
-- Hotkeys are fixed (`Ctrl+Shift+S`, `Ctrl+P`). There is no config file or settings window.
+- The capture overlay spans all monitors (the virtual desktop), so a region
+  can cross monitor edges. Monitors are assumed to share one DPI scale for
+  the overlay's point math; mixed-DPI layouts may place the selection
+  slightly off.
+- Hotkeys are configurable from **Settings**; there is still no separate
+  settings file to edit by hand unless you edit `%LOCALAPPDATA%\SnapRS\config.txt`.
 - Saved files are always PNG; other formats are not offered.
 - The executable is not code signed, so Windows SmartScreen may warn on first run.
-- No installer or auto-start option. Run `SnapRS.exe` manually or add it to Startup.
+- No installer; auto-start on login is available from **Settings**.
 - The overlay and pin windows need an OpenGL 2.0 graphics driver (normal on
   Windows with a GPU driver installed).
 - The guide opens once automatically; after that, open it from the tray menu.

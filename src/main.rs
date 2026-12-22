@@ -24,11 +24,11 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows_sys::Win32::Foundation::{GetLastError, POINT, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, PostThreadMessageW, SetTimer, TranslateMessage, MSG, WM_APP,
-    WM_TIMER,
+    DispatchMessageW, GetCursorPos, GetMessageW, PostThreadMessageW, SetTimer, TranslateMessage,
+    MSG, WM_APP, WM_TIMER,
 };
 
 use snaprs::{capture, config, help, pin, settings, ui};
@@ -395,17 +395,24 @@ fn window_icon() -> Option<Arc<egui::IconData>> {
 
 // --- UI child processes ------------------------------------------------
 
-/// Capture the screen, then show the fullscreen annotate overlay.
+/// Capture the whole desktop, then show the fullscreen annotate overlay
+/// spanning every monitor.
 fn run_capture() -> Result<(), String> {
-    let Some(snapshot) = grab_snapshot() else {
+    let Some((snapshot, origin)) = grab_desktop() else {
         return Ok(());
     };
+    let size = egui::vec2(
+        snapshot.width() as f32,
+        snapshot.height() as f32,
+    );
     let mut viewport = ViewportBuilder::default()
         .with_title("SnapRS")
         .with_decorations(false)
-        .with_fullscreen(true)
         .with_always_on_top()
-        .with_taskbar(false);
+        .with_taskbar(false)
+        .with_position([origin.0 as f32, origin.1 as f32])
+        .with_inner_size(size)
+        .with_resizable(false);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -424,9 +431,11 @@ fn run_capture() -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Capture the screen, then show it as a floating always-on-top pin.
+/// Capture the monitor under the cursor, then show it as a floating
+/// always-on-top pin.
 fn run_pin() -> Result<(), String> {
-    let Some(snapshot) = grab_snapshot() else {
+    let at = cursor_position();
+    let Some(snapshot) = grab_monitor_at(at) else {
         return Ok(());
     };
     let mut viewport = ViewportBuilder::default()
@@ -503,18 +512,43 @@ fn run_settings() -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Take a fresh screenshot of the primary monitor. On failure show a
+/// Take a fresh screenshot of the whole desktop. On failure show a
 /// dialog so the user knows what happened.
-fn grab_snapshot() -> Option<image::RgbaImage> {
-    match capture::grab_primary_monitor() {
-        Ok(img) => Some(img),
+fn grab_desktop() -> Option<(image::RgbaImage, (i32, i32))> {
+    match capture::grab_desktop() {
+        Ok(v) => Some(v),
         Err(e) => {
-            rfd::MessageDialog::new()
-                .set_title("SnapRS")
-                .set_description(format!("Could not capture the screen:\n{e}"))
-                .set_level(rfd::MessageLevel::Error)
-                .show();
+            show_capture_error(&e);
             None
         }
     }
+}
+
+/// Take a fresh screenshot of the monitor under `(x, y)`.
+fn grab_monitor_at((x, y): (i32, i32)) -> Option<image::RgbaImage> {
+    match capture::grab_monitor_at(x, y) {
+        Ok(img) => Some(img),
+        Err(e) => {
+            show_capture_error(&e);
+            None
+        }
+    }
+}
+
+/// Show the capture failure dialog.
+fn show_capture_error(e: &impl std::fmt::Display) {
+    rfd::MessageDialog::new()
+        .set_title("SnapRS")
+        .set_description(format!("Could not capture the screen:\n{e}"))
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+}
+
+/// The cursor position in physical pixels, in monitor coordinates.
+fn cursor_position() -> (i32, i32) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
 }

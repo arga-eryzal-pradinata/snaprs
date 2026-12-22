@@ -5,6 +5,20 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- **Multi-monitor capture**: the capture overlay now spans the whole virtual
+  desktop, so a region can be selected across several monitors. Every monitor
+  is captured and stitched into one image.
+- **Pin follows the cursor**: Pin (`Ctrl+P` or the tray menu) captures the
+  monitor under the cursor, so the pinned image matches the screen you are on.
+
+### Changed
+
+- Captures are composed from every monitor instead of the primary one only.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

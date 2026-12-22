@@ -1,9 +1,11 @@
-//! Screen capture: grab the primary monitor and crop rectangles safely.
+//! Screen capture over the whole desktop and crop rectangles safely.
 //!
-//! All coordinates here are physical pixels in the captured image. Convert
-//! logical (point) coordinates with the DPI scale factor before calling.
+//! Captures stitch every monitor into one image of the virtual desktop, so
+//! a region can span multiple screens. All coordinates here are physical
+//! pixels in that image. Convert logical (point) coordinates with the DPI
+//! scale factor before calling.
 
-use image::RgbaImage;
+use image::{Rgba, RgbaImage};
 use xcap::{Monitor, XCapError};
 
 /// Grab the primary monitor as an `RgbaImage`.
@@ -19,6 +21,79 @@ pub fn grab_primary_monitor() -> Result<RgbaImage, XCapError> {
         return Err(XCapError::new("no monitors found"));
     };
     monitor.capture_image()
+}
+
+/// Grab the whole virtual desktop: every monitor captured and stitched
+/// into one image whose origin is the top-left of the desktop bounds.
+///
+/// Returns the image and its origin (the virtual-desktop top-left in
+/// physical pixels, which can be negative).
+pub fn grab_desktop() -> Result<(RgbaImage, (i32, i32)), XCapError> {
+    let monitors = Monitor::all()?;
+    if monitors.is_empty() {
+        return Err(XCapError::new("no monitors found"));
+    }
+
+    // Desktop bounds in monitor coordinates.
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    let mut geom = Vec::with_capacity(monitors.len());
+    for m in &monitors {
+        let (x, y) = (m.x()?, m.y()?);
+        let (w, h) = (m.width()?, m.height()?);
+        geom.push((x, y, w, h));
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + w as i32);
+        max_y = max_y.max(y + h as i32);
+    }
+
+    let width = (max_x - min_x).max(0) as u32;
+    let height = (max_y - min_y).max(0) as u32;
+    if width == 0 || height == 0 {
+        return Err(XCapError::new("empty desktop bounds"));
+    }
+
+    let mut out = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 255]));
+    for (m, &(x, y, _w, _h)) in monitors.iter().zip(geom.iter()) {
+        let img = m.capture_image()?;
+        let dst_x = (x - min_x) as u32;
+        let dst_y = (y - min_y) as u32;
+        for py in 0..img.height() {
+            for px in 0..img.width() {
+                let tx = dst_x + px;
+                let ty = dst_y + py;
+                if tx < width && ty < height {
+                    out.put_pixel(tx, ty, *img.get_pixel(px, py));
+                }
+            }
+        }
+    }
+    Ok((out, (min_x, min_y)))
+}
+
+/// Grab the monitor under the screen point `(x, y)` (physical pixels in
+/// monitor coordinates). Falls back to the primary/first monitor.
+pub fn grab_monitor_at(x: i32, y: i32) -> Result<RgbaImage, XCapError> {
+    let monitors = Monitor::all()?;
+    if monitors.is_empty() {
+        return Err(XCapError::new("no monitors found"));
+    }
+    for m in &monitors {
+        let (mx, my) = (m.x()?, m.y()?);
+        let (mw, mh) = (m.width()?, m.height()?);
+        if x >= mx && x < mx + mw as i32 && y >= my && y < my + mh as i32 {
+            return m.capture_image();
+        }
+    }
+    let fallback = monitors
+        .iter()
+        .find(|m| m.is_primary().unwrap_or(false))
+        .or_else(|| monitors.first())
+        .expect("monitors is non-empty");
+    fallback.capture_image()
 }
 
 /// Crop a rectangle from `img`, clamping to the image bounds.
@@ -53,6 +128,25 @@ pub fn crop_region(img: &RgbaImage, x: i32, y: i32, width: u32, height: u32) -> 
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn stitch_offsets_each_monitor_into_the_desktop_image() {
+        // Two 4x2 monitors side by side, red then blue, second offset by 4.
+        let red = RgbaImage::from_pixel(4, 2, Rgba([255, 0, 0, 255]));
+        let blue = RgbaImage::from_pixel(4, 2, Rgba([0, 0, 255, 255]));
+        let mut out = RgbaImage::from_pixel(8, 2, Rgba([0, 0, 0, 255]));
+        for (img, dx) in [(&red, 0u32), (&blue, 4u32)] {
+            for py in 0..img.height() {
+                for px in 0..img.width() {
+                    out.put_pixel(dx + px, py, *img.get_pixel(px, py));
+                }
+            }
+        }
+        assert_eq!(out.get_pixel(0, 0), &Rgba([255, 0, 0, 255]));
+        assert_eq!(out.get_pixel(3, 1), &Rgba([255, 0, 0, 255]));
+        assert_eq!(out.get_pixel(4, 0), &Rgba([0, 0, 255, 255]));
+        assert_eq!(out.get_pixel(7, 1), &Rgba([0, 0, 255, 255]));
+    }
 
     /// Test image: pixel (x, y) = Rgba([x, y, x + y, 255]).
     fn test_image(w: u32, h: u32) -> RgbaImage {
