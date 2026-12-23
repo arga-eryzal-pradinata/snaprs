@@ -2,9 +2,8 @@
 //!
 //! Every coordinate in this module is a pixel relative to the top-left
 //! corner of the cropped image. Flattening bakes a list of annotations
-//! into a copy of the crop:
-//! `pixelate` first (it edits pixels), then `rect`, `arrow`, `text` in
-//! list order (they only add pixels on top).
+//! into a copy of the crop in list order: later items draw on top, so a
+//! pixelate added after a rect also blurs the rect under it.
 
 use image::{Rgba, RgbaImage};
 
@@ -101,11 +100,12 @@ impl UndoStack {
     }
 }
 
-/// The annotation state for one crop: current items plus undo history.
+/// The annotation state for one crop: current items plus undo/redo history.
 #[derive(Debug, Default)]
 pub struct AnnotationLayer {
     pub items: Vec<Annotation>,
     undo: UndoStack,
+    redo: UndoStack,
 }
 
 impl AnnotationLayer {
@@ -121,9 +121,21 @@ impl AnnotationLayer {
         self.items.len()
     }
 
+    /// True when there is a change that [`undo`](Self::undo) can revert.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// True when there is an undone change that [`redo`](Self::redo) can reapply.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// Add an annotation, remembering the previous state for undo.
+    /// Any redo history is discarded.
     pub fn add(&mut self, ann: Annotation) {
         self.undo.push_snapshot(&self.items);
+        self.redo = UndoStack::new();
         self.items.push(ann);
     }
 
@@ -131,6 +143,19 @@ impl AnnotationLayer {
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some(items) => {
+                self.redo.push_snapshot(&self.items);
+                self.items = items;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Reapply the last undone change. Returns `true` when one was redone.
+    pub fn redo(&mut self) -> bool {
+        match self.redo.pop() {
+            Some(items) => {
+                self.undo.push_snapshot(&self.items);
                 self.items = items;
                 true
             }
@@ -144,14 +169,15 @@ impl AnnotationLayer {
             return;
         }
         self.undo.push_snapshot(&self.items);
+        self.redo = UndoStack::new();
         self.items.clear();
     }
 }
 
 /// Bake all annotations into a copy of `base` (the cropped image).
 ///
-/// `pixelate` items are applied first because they rewrite existing
-/// pixels; the rest are drawn on top in list order.
+/// Items are applied in list order: each one draws on top of what came
+/// before, so a pixelate after a rect also blurs the rect.
 pub fn flatten(base: &RgbaImage, items: &[Annotation]) -> RgbaImage {
     let mut img = base.clone();
     for item in items {
@@ -544,6 +570,74 @@ mod tests {
         assert_eq!(layer.items[1], rect_at(1));
     }
 
+    #[test]
+    fn flags_follow_undo_and_redo_history() {
+        let mut layer = AnnotationLayer::new();
+        assert!(!layer.can_undo());
+        assert!(!layer.can_redo());
+
+        layer.add(rect_at(0));
+        assert!(layer.can_undo());
+        assert!(!layer.can_redo());
+
+        assert!(layer.undo());
+        assert!(!layer.can_undo());
+        assert!(layer.can_redo());
+
+        assert!(layer.redo());
+        assert!(layer.can_undo());
+        assert!(!layer.can_redo());
+    }
+
+    #[test]
+    fn redo_reapplies_undone_changes_in_order() {
+        let mut layer = AnnotationLayer::new();
+        layer.add(rect_at(0));
+        layer.add(rect_at(1));
+        layer.add(rect_at(2));
+
+        assert!(layer.undo());
+        assert!(layer.undo());
+        assert_eq!(layer.len(), 1);
+
+        assert!(layer.redo());
+        assert_eq!(layer.len(), 2);
+        assert_eq!(layer.items[1], rect_at(1));
+
+        assert!(layer.redo());
+        assert_eq!(layer.len(), 3);
+
+        assert!(!layer.redo()); // nothing left to redo
+        assert_eq!(layer.len(), 3);
+    }
+
+    #[test]
+    fn adding_after_undo_discards_redo_history() {
+        let mut layer = AnnotationLayer::new();
+        layer.add(rect_at(0));
+        layer.add(rect_at(1));
+        assert!(layer.undo());
+        assert!(layer.can_redo());
+
+        layer.add(rect_at(2));
+        assert!(!layer.can_redo());
+        assert!(!layer.redo());
+        assert_eq!(layer.len(), 2);
+        assert_eq!(layer.items[1], rect_at(2));
+    }
+
+    #[test]
+    fn clear_can_be_undone_and_redone() {
+        let mut layer = AnnotationLayer::new();
+        layer.add(rect_at(0));
+        layer.clear();
+        assert!(layer.is_empty());
+        assert!(layer.undo());
+        assert_eq!(layer.len(), 1);
+        assert!(layer.redo());
+        assert!(layer.is_empty());
+    }
+
     // --- flatten ------------------------------------------------------
 
     #[test]
@@ -605,6 +699,37 @@ mod tests {
         assert_eq!(out.get_pixel(1, 0), &yellow);
         assert_eq!(out.get_pixel(2, 0), &yellow);
         assert_eq!(out.get_pixel(3, 0), &BLACK);
+    }
+
+    #[test]
+    fn flatten_paints_in_list_order_so_later_pixelate_blurs_earlier_rect() {
+        // A red rect first, then a pixelate over it: the pixelate is drawn
+        // last, so it turns the red border into the averaged grey.
+        let base = RgbaImage::from_fn(4, 4, |x, _| if x < 2 { BLACK } else { WHITE });
+        let items = vec![
+            Annotation::Rect(RectAnn {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+                color: Rgba([255, 0, 0, 255]),
+                stroke_width: 1,
+            }),
+            Annotation::Pixelate(PixelateAnn {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+                block_size: 4,
+            }),
+        ];
+        let out = flatten(&base, &items);
+        // If the pixelate were applied first (old behaviour), the red rect
+        // would have been drawn after it and the border would stay pure red.
+        // In list order the pixelate runs last and averages the whole 4x4:
+        // 12 red border pixels + 2 black + 2 white interior pixels.
+        assert_eq!(out.get_pixel(0, 0), &Rgba([223, 31, 31, 255]));
+        assert_eq!(out.get_pixel(3, 3), &Rgba([223, 31, 31, 255]));
     }
 
     #[test]

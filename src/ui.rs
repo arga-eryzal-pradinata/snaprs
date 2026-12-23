@@ -1,13 +1,13 @@
 //! Fullscreen overlay for capture selection and annotation.
 //!
-//! Shows the frozen screenshot 1:1 across the whole monitor in a
-//! borderless, fullscreen, always-on-top window. Drag to select a
-//! region; the area outside the selection is dimmed. Once a region is
-//! selected, a compact floating toolbar appears: pick a tool (rect,
-//! arrow, text, pixelate), a color, then draw on the crop. `Ctrl+Z`
-//! undoes the last annotation. `Enter` (or the Copy button) copies the
-//! annotated crop to the clipboard, the Save button writes a PNG.
-//! `Esc` cancels.
+//! Shows the frozen screenshot 1:1 across the whole desktop in a
+//! borderless, always-on-top window. Drag to select a region; the area
+//! outside the selection is dimmed. Once a region is selected, a compact
+//! floating toolbar appears: pick a tool (rect, arrow, text, pixelate), a
+//! color, then draw on the crop; the drag is previewed live. `Ctrl+Z`
+//! undoes the last annotation and `Ctrl+Y` redoes it. `Enter` (or the
+//! Copy button) copies the annotated crop to the clipboard, the Save
+//! button writes a PNG. `Esc` cancels.
 //!
 //! The overlay runs as its own short-lived process (`SnapRS.exe
 //! --capture`) started by the resident hub (see `main.rs`).
@@ -291,13 +291,17 @@ impl CaptureApp {
             // Row 3: actions
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(
-                        !self.layer.is_empty(),
-                        egui::Button::new("Undo (Ctrl+Z)"),
-                    )
+                    .add_enabled(self.layer.can_undo(), egui::Button::new("Undo (Ctrl+Z)"))
                     .clicked()
                 {
                     self.layer.undo();
+                    self.revision += 1;
+                }
+                if ui
+                    .add_enabled(self.layer.can_redo(), egui::Button::new("Redo (Ctrl+Y)"))
+                    .clicked()
+                {
+                    self.layer.redo();
                     self.revision += 1;
                 }
                 if ui
@@ -327,73 +331,71 @@ impl CaptureApp {
         Rgba([self.color.r(), self.color.g(), self.color.b(), self.color.a()])
     }
 
-    /// Commit a finished drag for the active tool (crop pixels).
-    fn commit_drag(&mut self, start: Pos2, end: Pos2) {
+    /// Build the annotation the active tool would create for a finished
+    /// drag from `start` to `end`, in crop pixels. `None` when the drag
+    /// produces nothing (Select tool, or no crop yet).
+    fn ann_from_drag(&self, start: Pos2, end: Pos2) -> Option<annotate::Annotation> {
         let color = self.ann_color();
         match self.tool {
             Tool::Rect | Tool::Pixelate => {
-                if let (Some((ax, ay)), Some((bx, by))) =
-                    (self.crop_point(start), self.crop_point(end))
-                {
-                    let x = ax.min(bx);
-                    let y = ay.min(by);
-                    let w = (bx.max(ax) - x).max(1);
-                    let h = (by.max(ay) - y).max(1);
-                    match self.tool {
-                        Tool::Rect => {
-                            self.layer.add(annotate::Annotation::Rect(annotate::RectAnn {
-                                x,
-                                y,
-                                width: w,
-                                height: h,
-                                color,
-                                stroke_width: 2,
-                            }));
-                        }
-                        Tool::Pixelate => {
-                            self.layer.add(annotate::Annotation::Pixelate(
-                                annotate::PixelateAnn {
-                                    x,
-                                    y,
-                                    width: w,
-                                    height: h,
-                                    block_size: self.block_size.max(1.0) as u32,
-                                },
-                            ));
-                        }
-                        _ => {}
-                    }
-                    self.revision += 1;
+                let (ax, ay) = self.crop_point(start)?;
+                let (bx, by) = self.crop_point(end)?;
+                let x = ax.min(bx);
+                let y = ay.min(by);
+                let w = (bx.max(ax) - x).max(1);
+                let h = (by.max(ay) - y).max(1);
+                match self.tool {
+                    Tool::Rect => Some(annotate::Annotation::Rect(annotate::RectAnn {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                        color,
+                        stroke_width: 2,
+                    })),
+                    Tool::Pixelate => Some(annotate::Annotation::Pixelate(
+                        annotate::PixelateAnn {
+                            x,
+                            y,
+                            width: w,
+                            height: h,
+                            block_size: self.block_size.max(1.0) as u32,
+                        },
+                    )),
+                    _ => None,
                 }
             }
             Tool::Arrow => {
-                if let (Some((ax, ay)), Some((bx, by))) =
-                    (self.crop_point(start), self.crop_point(end))
-                {
-                    self.layer.add(annotate::Annotation::Arrow(annotate::ArrowAnn {
-                        x1: ax,
-                        y1: ay,
-                        x2: bx,
-                        y2: by,
-                        color,
-                        width: 3,
-                    }));
-                    self.revision += 1;
-                }
+                let (ax, ay) = self.crop_point(start)?;
+                let (bx, by) = self.crop_point(end)?;
+                Some(annotate::Annotation::Arrow(annotate::ArrowAnn {
+                    x1: ax,
+                    y1: ay,
+                    x2: bx,
+                    y2: by,
+                    color,
+                    width: 3,
+                }))
             }
             Tool::Text => {
-                if let Some((px, py)) = self.crop_point(end) {
-                    self.layer.add(annotate::Annotation::Text(annotate::TextAnn {
-                        x: px,
-                        y: py,
-                        text: self.text_draft.clone(),
-                        color,
-                        font_size: self.font_size.max(1.0) as u32,
-                    }));
-                    self.revision += 1;
-                }
+                let (px, py) = self.crop_point(end)?;
+                Some(annotate::Annotation::Text(annotate::TextAnn {
+                    x: px,
+                    y: py,
+                    text: self.text_draft.clone(),
+                    color,
+                    font_size: self.font_size.max(1.0) as u32,
+                }))
             }
-            Tool::Select => {}
+            Tool::Select => None,
+        }
+    }
+
+    /// Commit a finished drag for the active tool (crop pixels).
+    fn commit_drag(&mut self, start: Pos2, end: Pos2) {
+        if let Some(ann) = self.ann_from_drag(start, end) {
+            self.layer.add(ann);
+            self.revision += 1;
         }
     }
 
@@ -430,9 +432,9 @@ impl CaptureApp {
 
         // 2. This frame's input (ignored while a closing toast shows).
         let closing = self.close_at.is_some();
-        let (press_pos, released, moved, cancel, copy, undo) = ctx.input(|i| {
+        let (press_pos, released, moved, cancel, copy, undo, redo) = ctx.input(|i| {
             if closing {
-                return (None, false, None, false, false, false);
+                return (None, false, None, false, false, false, false);
             }
             let press_pos = i.events.iter().find_map(|e| match e {
                 Event::PointerButton {
@@ -460,7 +462,8 @@ impl CaptureApp {
             let cancel = i.key_pressed(Key::Escape);
             let copy = i.key_pressed(Key::Enter);
             let undo = i.modifiers.ctrl && i.key_pressed(Key::Z);
-            (press_pos, released, moved, cancel, copy, undo)
+            let redo = i.modifiers.ctrl && i.key_pressed(Key::Y);
+            (press_pos, released, moved, cancel, copy, undo, redo)
         });
 
         // 3. Pointer handling. Presses on the toolbar do not draw.
@@ -509,20 +512,37 @@ impl CaptureApp {
             }
         }
 
-        // 4. Undo (Ctrl+Z) on the annotation layer.
+        // 4. Undo (Ctrl+Z) and redo (Ctrl+Y) on the annotation layer.
         if undo && self.layer.undo() {
+            self.revision += 1;
+        }
+        if redo && self.layer.redo() {
             self.revision += 1;
         }
 
         // 5. Annotated preview over the crop region.
-        //    The flattened texture is rebuilt only when the annotation
-        //    state changes (revision bump on add/undo/clear).
-        if self.layer.is_empty() {
+        //    While a tool drag is in progress the pending annotation is
+        //    drawn on top as a live preview; the flattened texture is only
+        //    rebuilt when the annotation state changes (revision bump).
+        let preview_ann = match (self.tool, self.drag_start, self.drag_end) {
+            (Tool::Select, _, _) => None,
+            (tool, Some(start), Some(end)) => match tool {
+                Tool::Text => self.ann_from_drag(start, start),
+                _ => self.ann_from_drag(start, end),
+            },
+            _ => None,
+        };
+        let dirty = self.preview_rev != self.revision || preview_ann.is_some();
+        if self.layer.is_empty() && preview_ann.is_none() {
             self.preview_tex = None;
             self.preview_rev = 0;
-        } else if self.preview_rev != self.revision {
+        } else if dirty {
             if let Some(crop) = &self.crop_image {
-                let flat = annotate::flatten(crop, &self.layer.items);
+                let mut items = self.layer.items.clone();
+                if let Some(ann) = preview_ann {
+                    items.push(ann);
+                }
+                let flat = annotate::flatten(crop, &items);
                 let tex = make_texture(
                     &ctx,
                     &format!("snaprs-ann-{}", self.revision),

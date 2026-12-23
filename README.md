@@ -38,8 +38,9 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
   region can cross screen edges.
 - **Capture overlay**: the screen freezes, drag to select a region, and the
   area outside the selection is dimmed.
-- **Annotations**: rectangle, arrow, text, and pixelate. Undo with `Ctrl+Z`
-  (or the toolbar button), clear all annotations, pick any color.
+- **Annotations**: rectangle, arrow, text, and pixelate, previewed live while
+  you drag. Undo with `Ctrl+Z` and redo with `Ctrl+Y` (or the toolbar
+  buttons), clear all annotations, pick any color.
 - **Copy or save**: `Enter` or the **Copy** button puts the annotated crop on
   the clipboard; the **Save PNG** button opens a save dialog. A short toast
   confirms the action, then the overlay closes by itself.
@@ -80,6 +81,7 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 | Save result as PNG | **Save PNG** in the toolbar (closes after a short toast) |
 | Retry after a failure | The overlay stays open when Copy or Save fails |
 | Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
+| Redo undone annotation | `Ctrl+Y` or **Redo** in the toolbar |
 | Pin a screenshot | `Ctrl+P` or tray menu → **Pin screen** |
 | Change hotkeys or auto-start | Tray menu → **Settings...** |
 | Open the guide | Tray menu → **How to use** |
@@ -198,6 +200,7 @@ project root. It writes `assets/logo.png`, `assets/icon.png`, and
 | `Esc` | Close the capture overlay or pin window |
 | `Enter` | Copy the annotated crop (inside capture overlay) |
 | `Ctrl+Z` | Undo the last annotation (inside capture overlay) |
+| `Ctrl+Y` | Redo the last undone annotation (inside capture overlay) |
 
 Hotkeys are global: they work while any other window has focus. They are
 registered in `src/main.rs`.

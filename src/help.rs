@@ -67,6 +67,7 @@ impl eframe::App for HelpApp {
                         ("Ctrl+P", "Pin a screenshot on top"),
                         ("Enter", "Copy the selected area"),
                         ("Ctrl+Z", "Undo the last annotation"),
+                        ("Ctrl+Y", "Redo the last undone annotation"),
                         ("Esc", "Cancel or close a window"),
                     ] {
                         ui.label(RichText::new(key).monospace());

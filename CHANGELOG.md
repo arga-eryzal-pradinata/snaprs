@@ -5,6 +5,21 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- **Live annotation preview**: rectangles, arrows and pixelation are drawn
+  while you drag, instead of only appearing after the mouse is released.
+- **Redo** with `Ctrl+Y` or the **Redo (Ctrl+Y)** toolbar button; a new
+  annotation after an undo discards the redo history.
+
+### Fixed
+
+- Annotations are painted in the order they were added, so a pixelate drawn
+  after a rectangle now blurs it instead of leaving it crisp. The module
+  docs said pixelate was always applied first, which did not match the code.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
