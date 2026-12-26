@@ -38,6 +38,9 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
   region can cross screen edges.
 - **Capture overlay**: the screen freezes, drag to select a region, and the
   area outside the selection is dimmed.
+- **Capture delay**: an optional 0–10 s delay in **Settings** shows a small
+  countdown badge before the screen freezes, so menus and tooltips stay
+  visible in the shot. `Esc` cancels the pending capture.
 - **Annotations**: rectangle, arrow, text, and pixelate, previewed live while
   you drag. Undo with `Ctrl+Z` and redo with `Ctrl+Y` (or the toolbar
   buttons), clear all annotations, pick any color.
@@ -132,11 +135,11 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
   tray icon · tray menu · global hotkeys · Win32 message loop
                 │
                 ▼  spawns the same exe with an argument
-   ┌────────────┼────────────┐
-   ▼            ▼            ▼
- --capture    --pin        --help
- overlay      pin window   guide window
- (eframe)     (eframe)     (eframe)
+   ┌────────────┬────────────┬────────────┬────────────┐
+   ▼            ▼            ▼            ▼            ▼
+ --capture    --pin        --help       --settings   --countdown N
+ overlay      pin window   guide window settings     countdown badge
+ (eframe)     (eframe)     (eframe)     (eframe)     (eframe)
 ```
 
 - **Hub process**: runs with no arguments. It owns the tray icon, the tray
@@ -171,8 +174,9 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
 | `src/ui.rs` | Fullscreen capture overlay, selection, toolbar, copy and save |
 | `src/pin.rs` | Floating pin window (drag to move, `Esc` to close) |
 | `src/help.rs` | **How to use** guide window shown on first launch and from the tray |
-| `src/settings.rs` | Settings window: edit hotkeys and auto-start |
+| `src/settings.rs` | Settings window: edit hotkeys, auto-start and capture delay |
 | `src/config.rs` | Load/save user settings (`%LOCALAPPDATA%\SnapRS\config.txt`) |
+| `src/countdown.rs` | Countdown badge shown during a delayed capture |
 | `src/autostart.rs` | Auto-start Run registry value (`HKCU\...\Run`) |
 | `src/annotate.rs` | Annotation model and image flattening (rect, arrow, text, pixelate) |
 | `src/capture.rs` | Screen capture and crop helpers built on `xcap` |

@@ -56,6 +56,12 @@ impl eframe::App for HelpApp {
             ui.label("Drag the pinned image to move it. Press Esc to close it.");
 
             ui.add_space(10.0);
+            ui.label(RichText::new("Capture delay").strong().size(15.0));
+            ui.add_space(2.0);
+            ui.label("Set a delay in Settings to give menus time to appear.");
+            ui.label("A countdown shows; press Esc to cancel it.");
+
+            ui.add_space(10.0);
             ui.label(RichText::new("Hotkeys").strong().size(15.0));
             ui.add_space(2.0);
             egui::Grid::new("hotkeys")

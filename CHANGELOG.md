@@ -5,6 +5,16 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-26
+
+### Added
+
+- **Capture delay**: a new **Delay before capture** slider in **Settings**
+  (0–10 seconds, default 0) waits before the screen freezes, so menus,
+  tooltips and dropdowns stay visible in the shot. A small countdown badge
+  appears near the cursor; `Esc` cancels the pending capture.
+- New `--countdown N` child mode for the countdown badge.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

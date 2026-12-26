@@ -17,6 +17,7 @@
 
 use std::process::{Child, Command};
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use eframe::NativeOptions;
 use egui::ViewportBuilder;
@@ -27,11 +28,11 @@ use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::Foundation::{GetLastError, POINT, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetCursorPos, GetMessageW, PostThreadMessageW, SetTimer, TranslateMessage,
-    MSG, WM_APP, WM_TIMER,
+    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, PostThreadMessageW, SetTimer,
+    TranslateMessage, MSG, WM_APP, WM_TIMER,
 };
 
-use snaprs::{capture, config, help, pin, settings, ui};
+use snaprs::{capture, config, countdown, help, pin, settings, ui};
 
 /// App version, read from `Cargo.toml`.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,7 +44,26 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const WM_HUB: u32 = WM_APP + 1;
 
 /// Win32 timer id used to reload hotkeys once a settings window closes.
+/// `SetTimer` with a null window replaces any previous timer for the same
+/// id on this thread, so re-arming it keeps its id.
 const RELOAD_TIMER: usize = 1;
+
+/// Win32 timer id polled while a delayed capture counts down.
+const CAPTURE_TIMER: usize = 2;
+
+/// Start (or re-arm) a thread timer. `SetTimer` returns the id it actually
+/// used, which can differ from `id` when the caller has no window; callers
+/// must compare `WM_TIMER`'s `wParam` against the returned value.
+fn arm_timer(id: usize, ms: u32) -> usize {
+    unsafe { SetTimer(std::ptr::null_mut(), id, ms, None) }
+}
+
+/// Stop a thread timer. Best effort.
+fn disarm_timer(id: usize) {
+    unsafe {
+        KillTimer(std::ptr::null_mut(), id);
+    }
+}
 
 /// What a hotkey, tray click or menu click asked the hub to do.
 enum HubCommand {
@@ -76,6 +96,13 @@ fn main() -> Result<(), String> {
         Some("--pin") => run_pin(),
         Some("--help") => run_help(),
         Some("--settings") => run_settings(),
+        Some("--countdown") => {
+            let secs = std::env::args()
+                .nth(2)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            run_countdown(secs)
+        }
         _ => run_hub(),
     }
 }
@@ -193,6 +220,12 @@ fn run_hub() -> Result<(), String> {
     // Settings windows, tracked so the hub can reload hotkeys when they close.
     let mut settings_children: Vec<Child> = Vec::new();
     let mut other_children: Vec<Child> = Vec::new();
+    // Pending delayed capture: the countdown badge child and the instant
+    // the delay started. `None` when no capture is waiting.
+    let mut pending_capture: Option<(Child, Instant)> = None;
+    // Timer ids returned by SetTimer (see `arm_timer`); 0 = not armed.
+    let mut capture_timer_id: usize = 0;
+    let mut reload_timer_id: usize = 0;
     let mut running = true;
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while running {
@@ -201,12 +234,39 @@ fn run_hub() -> Result<(), String> {
             break;
         }
         if msg.message != WM_HUB {
-            let is_reload_tick = msg.message == WM_TIMER && msg.wParam == RELOAD_TIMER;
+            let is_reload_tick =
+                msg.message == WM_TIMER && reload_timer_id != 0 && msg.wParam == reload_timer_id;
+            let is_capture_tick =
+                msg.message == WM_TIMER && capture_timer_id != 0 && msg.wParam == capture_timer_id;
             unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if is_capture_tick {
+                if let Some((child, started)) = pending_capture.as_mut() {
+                    // Esc in the countdown closed it early; do not capture.
+                    if child.try_wait().ok().flatten().is_some() {
+                        pending_capture = None;
+                        disarm_timer(capture_timer_id);
+                        capture_timer_id = 0;
+                    } else if started.elapsed() >= Duration::from_secs(loaded.delay_secs as u64) {
+                        stop_child(child);
+                        pending_capture = None;
+                        disarm_timer(capture_timer_id);
+                        capture_timer_id = 0;
+                        spawn_capture(&mut capture_child);
+                    } else {
+                        // Still counting down: check again shortly.
+                        capture_timer_id = arm_timer(CAPTURE_TIMER, 120);
+                    }
+                } else {
+                    disarm_timer(capture_timer_id);
+                    capture_timer_id = 0;
+                }
+            }
             if is_reload_tick {
+                disarm_timer(reload_timer_id);
+                reload_timer_id = 0;
                 let (next, warning) = load_settings();
                 load_warning = warning;
                 let re_registered = match register_hotkeys(&hotkeys, &next) {
@@ -233,7 +293,21 @@ fn run_hub() -> Result<(), String> {
         }
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
-                HubCommand::Capture => spawn_capture(&mut capture_child),
+                HubCommand::Capture => {
+                    // A capture already waiting: ignore the extra press.
+                    if pending_capture.is_none() {
+                        let delay_secs = loaded.delay_secs;
+                        if delay_secs == 0 {
+                            spawn_capture(&mut capture_child);
+                        } else if let Some(badge) = spawn_countdown(delay_secs) {
+                            pending_capture = Some((badge, Instant::now()));
+                            capture_timer_id = arm_timer(CAPTURE_TIMER, 120);
+                        } else {
+                            // No badge to show: capture immediately.
+                            spawn_capture(&mut capture_child);
+                        }
+                    }
+                }
                 HubCommand::Pin => spawn_ui("--pin", &mut other_children),
                 HubCommand::Help => spawn_ui("--help", &mut other_children),
                 HubCommand::Settings => {
@@ -243,7 +317,7 @@ fn run_hub() -> Result<(), String> {
                     if settings_children.is_empty() {
                         spawn_ui("--settings", &mut settings_children);
                         // Check back shortly: hotkeys apply once it closes.
-                        unsafe { SetTimer(std::ptr::null_mut(), RELOAD_TIMER, 1500, None) };
+                        reload_timer_id = arm_timer(RELOAD_TIMER, 1500);
                     }
                 }
                 HubCommand::Quit => {
@@ -255,6 +329,15 @@ fn run_hub() -> Result<(), String> {
     }
 
     // Quit cleanly: close the UI children, then remove the tray icon.
+    if capture_timer_id != 0 {
+        disarm_timer(capture_timer_id);
+    }
+    if reload_timer_id != 0 {
+        disarm_timer(reload_timer_id);
+    }
+    if let Some((child, _)) = pending_capture.as_mut() {
+        stop_child(child);
+    }
     if let Some(child) = capture_child.as_mut() {
         stop_child(child);
     }
@@ -342,6 +425,17 @@ fn spawn_ui(arg: &str, children: &mut Vec<Child>) {
             children.push(child);
         }
     }
+}
+
+/// Start the countdown badge child (`--countdown N`), or `None` if the
+/// child could not be started.
+fn spawn_countdown(seconds: u32) -> Option<Child> {
+    let exe = std::env::current_exe().ok()?;
+    Command::new(exe)
+        .arg("--countdown")
+        .arg(seconds.to_string())
+        .spawn()
+        .ok()
 }
 
 /// Start the capture overlay unless one is already open.
@@ -466,8 +560,8 @@ fn run_pin() -> Result<(), String> {
 fn run_help() -> Result<(), String> {
     let mut viewport = ViewportBuilder::default()
         .with_title("SnapRS - How to use")
-        .with_inner_size(egui::vec2(500.0, 480.0))
-        .with_min_inner_size(egui::vec2(460.0, 440.0))
+        .with_inner_size(egui::vec2(500.0, 560.0))
+        .with_min_inner_size(egui::vec2(460.0, 520.0))
         .with_resizable(false);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
@@ -482,6 +576,33 @@ fn run_help() -> Result<(), String> {
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             Ok(Box::new(help::HelpApp::new()) as Box<dyn eframe::App>)
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Show the countdown badge before a delayed capture.
+fn run_countdown(seconds: u32) -> Result<(), String> {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("SnapRS: Countdown")
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_inner_size(egui::vec2(84.0, 44.0));
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let native = NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "SnapRS: Countdown",
+        native,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
+            Ok(Box::new(countdown::CountdownApp::new(seconds)) as Box<dyn eframe::App>)
         }),
     )
     .map_err(|e| e.to_string())

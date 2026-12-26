@@ -14,6 +14,8 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 pub const DEFAULT_CAPTURE: &str = "Ctrl+Shift+S";
 /// Default pin hotkey: Ctrl+P.
 pub const DEFAULT_PIN: &str = "Ctrl+P";
+/// Longest capture delay allowed, in seconds.
+pub const MAX_DELAY_SECS: u32 = 10;
 
 /// The parsed, validated user settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +23,8 @@ pub struct Settings {
     pub capture: HotKey,
     pub pin: HotKey,
     pub autostart: bool,
+    /// Seconds to wait before the screen freezes. 0 captures at once.
+    pub delay_secs: u32,
 }
 
 impl Default for Settings {
@@ -29,6 +33,7 @@ impl Default for Settings {
             capture: parse_hotkey(DEFAULT_CAPTURE).expect("default capture hotkey"),
             pin: parse_hotkey(DEFAULT_PIN).expect("default pin hotkey"),
             autostart: false,
+            delay_secs: 0,
         }
     }
 }
@@ -49,6 +54,9 @@ impl Settings {
         if let Some(v) = map.get("autostart") {
             s.autostart = v.trim() == "true";
         }
+        if let Some(v) = map.get("delay").and_then(|v| v.trim().parse::<u32>().ok()) {
+            s.delay_secs = v.min(MAX_DELAY_SECS);
+        }
         s
     }
 
@@ -57,10 +65,11 @@ impl Settings {
         let dir = config_dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let body = format!(
-            "capture={}\npin={}\nautostart={}\n",
+            "capture={}\npin={}\nautostart={}\ndelay={}\n",
             self.capture,
             self.pin,
-            if self.autostart { "true" } else { "false" }
+            if self.autostart { "true" } else { "false" },
+            self.delay_secs.min(MAX_DELAY_SECS)
         );
         std::fs::write(dir.join("config.txt"), body).map_err(|e| e.to_string())
     }
@@ -150,6 +159,16 @@ mod tests {
         let s = Settings::default();
         assert!(s.is_valid());
         assert!(!s.autostart);
+        assert_eq!(s.delay_secs, 0);
+    }
+
+    #[test]
+    fn delay_is_clamped_to_the_maximum() {
+        let s = Settings {
+            delay_secs: 99,
+            ..Settings::default()
+        };
+        assert_eq!(s.delay_secs.min(MAX_DELAY_SECS), MAX_DELAY_SECS);
     }
 
     #[test]

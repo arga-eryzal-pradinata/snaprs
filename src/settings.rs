@@ -18,6 +18,8 @@ pub struct SettingsApp {
     capture: String,
     pin: String,
     autostart: bool,
+    /// Capture delay in seconds (0 = capture at once).
+    delay_secs: u32,
     /// Error text shown under the fields, or `None`.
     error: Option<String>,
     done: bool,
@@ -30,6 +32,7 @@ impl SettingsApp {
             capture: config::hotkey_label(&s.capture),
             pin: config::hotkey_label(&s.pin),
             autostart: autostart::is_enabled(),
+            delay_secs: s.delay_secs,
             error: None,
             done: false,
         }
@@ -49,6 +52,7 @@ impl SettingsApp {
             capture,
             pin,
             autostart: self.autostart,
+            delay_secs: self.delay_secs.min(config::MAX_DELAY_SECS),
         };
         if !settings.is_valid() {
             self.error = Some("The capture and pin hotkeys must be different.".to_string());
@@ -104,6 +108,22 @@ impl eframe::App for SettingsApp {
                     ui.add(egui::TextEdit::singleline(&mut self.pin).desired_width(180.0));
                     ui.end_row();
                 });
+
+            ui.add_space(14.0);
+            ui.label(RichText::new("Capture").strong().size(15.0));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Delay before capture");
+                ui.add(
+                    egui::Slider::new(&mut self.delay_secs, 0..=config::MAX_DELAY_SECS)
+                        .suffix(" s"),
+                );
+            });
+            ui.label(
+                RichText::new("A countdown gives menus and tooltips time to appear.")
+                    .small()
+                    .color(Color32::from_gray(160)),
+            );
 
             ui.add_space(14.0);
             ui.label(RichText::new("Startup").strong().size(15.0));
