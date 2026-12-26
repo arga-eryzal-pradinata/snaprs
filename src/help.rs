@@ -44,7 +44,7 @@ impl eframe::App for HelpApp {
                 "1. Press Ctrl+Shift+S, or left-click the SnapRS tray icon.",
                 "2. Drag to select an area of the screen.",
                 "3. Use the toolbar to add a rectangle, arrow, text, or pixelate.",
-                "4. Press Enter to copy, or click Save PNG.",
+                "4. Press Enter to copy, or click Save / Quick Save.",
             ] {
                 ui.label(line);
             }
@@ -60,6 +60,12 @@ impl eframe::App for HelpApp {
             ui.add_space(2.0);
             ui.label("Set a delay in Settings to give menus time to appear.");
             ui.label("A countdown shows; press Esc to cancel it.");
+
+            ui.add_space(10.0);
+            ui.label(RichText::new("Saving").strong().size(15.0));
+            ui.add_space(2.0);
+            ui.label("Save opens a dialog; Quick Save writes straight to a folder.");
+            ui.label("Pick PNG or JPEG, and the Quick Save folder, in Settings.");
 
             ui.add_space(10.0);
             ui.label(RichText::new("Hotkeys").strong().size(15.0));

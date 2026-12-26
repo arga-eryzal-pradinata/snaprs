@@ -560,8 +560,8 @@ fn run_pin() -> Result<(), String> {
 fn run_help() -> Result<(), String> {
     let mut viewport = ViewportBuilder::default()
         .with_title("SnapRS - How to use")
-        .with_inner_size(egui::vec2(500.0, 560.0))
-        .with_min_inner_size(egui::vec2(460.0, 520.0))
+        .with_inner_size(egui::vec2(500.0, 620.0))
+        .with_min_inner_size(egui::vec2(460.0, 580.0))
         .with_resizable(false);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
@@ -612,8 +612,8 @@ fn run_countdown(seconds: u32) -> Result<(), String> {
 fn run_settings() -> Result<(), String> {
     let mut viewport = ViewportBuilder::default()
         .with_title("SnapRS - Settings")
-        .with_inner_size(egui::vec2(520.0, 340.0))
-        .with_min_inner_size(egui::vec2(480.0, 300.0))
+        .with_inner_size(egui::vec2(560.0, 520.0))
+        .with_min_inner_size(egui::vec2(500.0, 480.0))
         .with_resizable(false);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);

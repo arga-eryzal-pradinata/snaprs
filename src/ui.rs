@@ -17,12 +17,11 @@ use std::time::{Duration, Instant};
 use egui::{
     Align2, Color32, Event, FontId, Key, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
 };
-use image::{
-    codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, Rgba, RgbaImage,
-};
+use image::{Rgba, RgbaImage};
 use rfd::FileDialog;
 
-use crate::{annotate, capture, clipboard};
+use crate::export::{self, Format};
+use crate::{annotate, capture, clipboard, config};
 
 /// The tool the next drag on the crop will draw.
 #[derive(Clone, Copy, PartialEq)]
@@ -68,6 +67,10 @@ pub struct CaptureApp {
     /// Screen-space rect of the toolbar (from the previous frame), so
     /// clicks on it do not start a drawing drag.
     toolbar_rect: Option<Rect>,
+    /// Save format, JPEG quality, and quick-save folder from Settings.
+    format: Format,
+    quality: u8,
+    quick_dir: String,
     /// Short message shown at the bottom, with its expiry time.
     toast: Option<(String, Instant)>,
     /// When set, the overlay closes at this instant (after a toast).
@@ -78,6 +81,7 @@ pub struct CaptureApp {
 
 impl CaptureApp {
     pub fn new(ctx: &egui::Context, snapshot: RgbaImage) -> Self {
+        let settings = config::Settings::load();
         CaptureApp {
             scale: ctx.pixels_per_point(),
             texture: make_texture(ctx, "snaprs-snapshot", &snapshot),
@@ -97,6 +101,9 @@ impl CaptureApp {
             revision: 0,
             preview_rev: 0,
             toolbar_rect: None,
+            format: settings.format,
+            quality: settings.quality,
+            quick_dir: settings.quick_dir,
             toast: None,
             close_at: None,
             done: false,
@@ -171,48 +178,70 @@ impl CaptureApp {
         if self.do_copy() {
             self.show_toast("Copied to clipboard", 0.7, true);
         } else {
-            self.show_toast("Copy failed - try Save PNG", 1.5, false);
+            self.show_toast("Copy failed - try Save", 1.5, false);
         }
     }
 
-    /// Save the current (annotated) crop as PNG via a file dialog.
-    /// `None` when the dialog was cancelled.
-    fn do_save_png(&self) -> Option<bool> {
+    /// Save the current (annotated) crop via a file dialog in the chosen
+    /// format. `None` when the dialog was cancelled.
+    fn do_save_dialog(&self) -> Option<bool> {
         let img = self.current_image();
         if img.as_raw().is_empty() {
             return None;
         }
+        let ext = self.format.extension();
+        let name = format!("snaprs.{ext}");
         let path = FileDialog::new()
-            .set_title("SnapRS: Save PNG")
-            .add_filter("PNG image", &["png"])
-            .set_file_name("snaprs.png")
+            .set_title("SnapRS: Save")
+            .add_filter(self.format.label(), &[ext])
+            .set_file_name(&name)
             .save_file();
         let mut path = path?;
-        // Make sure the extension is .png so the encoder is unambiguous.
-        if path.extension().map(|e| e != "png").unwrap_or(true) {
-            path.set_extension("png");
+        // Make sure the extension matches the encoder.
+        if path.extension().map(|e| e != ext).unwrap_or(true) {
+            path.set_extension(ext);
         }
-        let Ok(file) = std::fs::File::create(&path) else {
-            return Some(false);
-        };
-        Some(
-            PngEncoder::new(file)
-                .write_image(
-                    img.as_raw(),
-                    img.width(),
-                    img.height(),
-                    ExtendedColorType::Rgba8,
-                )
-                .is_ok(),
-        )
+        Some(export::write_image(&path, &img, self.format, self.quality))
     }
 
     /// Save the crop and confirm with a short toast.
     fn save_now(&mut self) {
-        match self.do_save_png() {
+        match self.do_save_dialog() {
             None => {}
-            Some(true) => self.show_toast("Saved as PNG", 0.7, true),
+            Some(true) => {
+                self.show_toast(&format!("Saved as {}", self.format.label()), 0.7, true);
+            }
             Some(false) => self.show_toast("Save failed", 1.5, false),
+        }
+    }
+
+    /// Save the crop to the quick-save folder without a dialog, using a
+    /// time-stamped name.
+    fn quick_save_now(&mut self) {
+        let img = self.current_image();
+        if img.as_raw().is_empty() {
+            return;
+        }
+        let dir = {
+            let settings = config::Settings {
+                quick_dir: self.quick_dir.clone(),
+                ..config::Settings::load()
+            };
+            settings.quick_save_dir()
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            self.show_toast("Quick save: could not create the folder", 1.5, false);
+            return;
+        }
+        let path = export::quick_save_path(&dir, export::local_time_parts(), self.format);
+        if export::write_image(&path, &img, self.format, self.quality) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.show_toast(&format!("Saved {name}"), 0.9, true);
+        } else {
+            self.show_toast("Quick save failed", 1.5, false);
         }
     }
 
@@ -315,8 +344,15 @@ impl CaptureApp {
                 if ui.button("Copy (Enter)").clicked() {
                     self.copy_now();
                 }
-                if ui.button("Save PNG").clicked() {
+                if ui.button(format!("Save {}", self.format.label())).clicked() {
                     self.save_now();
+                }
+                if ui
+                    .button("Quick Save")
+                    .on_hover_text("Save to the quick-save folder without a dialog")
+                    .clicked()
+                {
+                    self.quick_save_now();
                 }
                 if ui.button("Cancel (Esc)").clicked() {
                     self.finish(ui.ctx());

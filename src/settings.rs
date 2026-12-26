@@ -1,4 +1,4 @@
-//! Settings window: edit the hotkeys and the auto-start preference.
+//! Settings window: hotkeys, capture delay, save options, and auto-start.
 //!
 //! Runs as its own short-lived process (`SnapRS.exe --settings`). It
 //! edits a working copy of [`Settings`], validates it, writes the config
@@ -7,7 +7,9 @@
 //! window closes.
 
 use egui::{Color32, Key, RichText, ViewportCommand};
+use rfd::FileDialog;
 
+use crate::export::Format;
 use crate::{autostart, config};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,6 +22,12 @@ pub struct SettingsApp {
     autostart: bool,
     /// Capture delay in seconds (0 = capture at once).
     delay_secs: u32,
+    /// Save format for Save / Quick save.
+    format: Format,
+    /// JPEG quality (1-100).
+    quality: u8,
+    /// Quick-save folder (empty = Pictures).
+    quick_dir: String,
     /// Error text shown under the fields, or `None`.
     error: Option<String>,
     done: bool,
@@ -33,6 +41,9 @@ impl SettingsApp {
             pin: config::hotkey_label(&s.pin),
             autostart: autostart::is_enabled(),
             delay_secs: s.delay_secs,
+            format: s.format,
+            quality: s.quality,
+            quick_dir: s.quick_dir,
             error: None,
             done: false,
         }
@@ -53,6 +64,9 @@ impl SettingsApp {
             pin,
             autostart: self.autostart,
             delay_secs: self.delay_secs.min(config::MAX_DELAY_SECS),
+            format: self.format,
+            quality: self.quality.clamp(1, 100),
+            quick_dir: self.quick_dir.trim().to_string(),
         };
         if !settings.is_valid() {
             self.error = Some("The capture and pin hotkeys must be different.".to_string());
@@ -129,6 +143,39 @@ impl eframe::App for SettingsApp {
             ui.label(RichText::new("Startup").strong().size(15.0));
             ui.add_space(4.0);
             ui.checkbox(&mut self.autostart, "Start SnapRS when I log in");
+
+            ui.add_space(14.0);
+            ui.label(RichText::new("Save").strong().size(15.0));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Format");
+                ui.selectable_value(&mut self.format, Format::Png, "PNG");
+                ui.selectable_value(&mut self.format, Format::Jpeg, "JPEG");
+            });
+            if self.format == Format::Jpeg {
+                ui.horizontal(|ui| {
+                    ui.label("JPEG quality");
+                    ui.add(egui::Slider::new(&mut self.quality, 1..=100));
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Quick save folder");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.quick_dir)
+                        .desired_width(200.0)
+                        .hint_text("Pictures"),
+                );
+                if ui.button("Browse...").clicked() {
+                    if let Some(dir) = FileDialog::new().pick_folder() {
+                        self.quick_dir = dir.display().to_string();
+                    }
+                }
+            });
+            ui.label(
+                RichText::new("Leave empty to use your Pictures folder.")
+                    .small()
+                    .color(Color32::from_gray(160)),
+            );
 
             ui.add_space(14.0);
             if let Some(err) = &self.error {

@@ -23,7 +23,8 @@
 
 SnapRS is a small, single-binary screen capture tool for Windows. Press
 `Ctrl+Shift+S` to freeze the screen and select a region, annotate it with
-shapes and text, then copy it to the clipboard or save it as PNG. Press
+shapes and text, then copy it to the clipboard or save it as PNG or JPEG
+(with an optional quick save to a folder). Press
 `Ctrl+P` to pin a screenshot as a floating window that stays on top of other
 windows.
 
@@ -45,8 +46,11 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
   you drag. Undo with `Ctrl+Z` and redo with `Ctrl+Y` (or the toolbar
   buttons), clear all annotations, pick any color.
 - **Copy or save**: `Enter` or the **Copy** button puts the annotated crop on
-  the clipboard; the **Save PNG** button opens a save dialog. A short toast
+  the clipboard; the **Save PNG** / **Save JPEG** button opens a save dialog.
+  **Quick Save** writes to the folder from **Settings** (default: Pictures)
+  with a time-stamped name and no dialog. A short toast
   confirms the action, then the overlay closes by itself.
+- **Save format**: PNG or JPEG (with a quality slider) chosen in **Settings**.
 - **Clear exit**: `Esc` or **Cancel** closes the overlay and keeps no file.
   If a copy or save fails, a toast says so and the overlay stays open, so
   nothing is lost.
@@ -81,7 +85,8 @@ tray process uses about 11 MB of RAM and almost no CPU while idle.
 | Select a region | Drag with the left mouse button |
 | Cancel capture | `Esc` or **Cancel (Esc)** in the toolbar |
 | Copy result | `Enter` or **Copy (Enter)** in the toolbar (closes after a short toast) |
-| Save result as PNG | **Save PNG** in the toolbar (closes after a short toast) |
+| Save result | **Save PNG** / **Save JPEG** in the toolbar (closes after a short toast) |
+| Quick save (no dialog) | **Quick Save** in the toolbar (folder from Settings) |
 | Retry after a failure | The overlay stays open when Copy or Save fails |
 | Undo last annotation | `Ctrl+Z` or **Undo** in the toolbar |
 | Redo undone annotation | `Ctrl+Y` or **Redo** in the toolbar |
@@ -159,7 +164,9 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
 - **Pin**: `--pin` opens a frameless, always-on-top window at the top-left
   of the screen, sized 1:1 to the image. Drag to move, `Esc` to close.
 - **Copy and save**: `Enter` copies the annotated crop as raw RGBA pixels
-  with `arboard`; **Save PNG** writes the file with `image`. A short toast
+  with `arboard`; **Save PNG**/**Save JPEG** writes the file with `image`
+  via `export`; **Quick Save** writes to the quick-save folder with a
+  time-stamped name. A short toast
   confirms the action before the overlay closes. On failure the toast says
   what failed and the overlay stays open.
 - **Quit**: the tray **Quit** item stops the message loop, closes any open
@@ -174,9 +181,10 @@ SnapRS.exe (hub process, no graphics context, ~11 MB)
 | `src/ui.rs` | Fullscreen capture overlay, selection, toolbar, copy and save |
 | `src/pin.rs` | Floating pin window (drag to move, `Esc` to close) |
 | `src/help.rs` | **How to use** guide window shown on first launch and from the tray |
-| `src/settings.rs` | Settings window: edit hotkeys, auto-start and capture delay |
+| `src/settings.rs` | Settings window: hotkeys, auto-start, capture delay, save format/folder |
 | `src/config.rs` | Load/save user settings (`%LOCALAPPDATA%\SnapRS\config.txt`) |
 | `src/countdown.rs` | Countdown badge shown during a delayed capture |
+| `src/export.rs` | PNG/JPEG encoding, time-stamped quick-save names |
 | `src/autostart.rs` | Auto-start Run registry value (`HKCU\...\Run`) |
 | `src/annotate.rs` | Annotation model and image flattening (rect, arrow, text, pixelate) |
 | `src/capture.rs` | Screen capture and crop helpers built on `xcap` |
@@ -229,7 +237,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full history.
 | --- | --- |
 | Windowing and immediate-mode UI | `eframe` / `egui` 0.38 |
 | Screen capture | `xcap` 0.10 |
-| Image processing and PNG encoding | `image` 0.25 |
+| Image processing and PNG/JPEG encoding | `image` 0.25 |
 | Clipboard | `arboard` 3.7 |
 | Global hotkeys | `global-hotkey` 0.11 |
 | System tray icon and menu | `tray-icon` 0.28 |
@@ -248,7 +256,7 @@ Language: Rust (edition 2021).
   slightly off.
 - Hotkeys are configurable from **Settings**; there is still no separate
   settings file to edit by hand unless you edit `%LOCALAPPDATA%\SnapRS\config.txt`.
-- Saved files are always PNG; other formats are not offered.
+- Saved files are PNG or JPEG; WebP/BMP are not offered.
 - The executable is not code signed, so Windows SmartScreen may warn on first run.
 - No installer; auto-start on login is available from **Settings**.
 - The overlay and pin windows need an OpenGL 2.0 graphics driver (normal on

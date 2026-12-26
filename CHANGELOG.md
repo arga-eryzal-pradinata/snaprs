@@ -5,6 +5,25 @@ All notable changes to SnapRS are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-26
+
+### Added
+
+- **Save format**: choose **PNG** or **JPEG** in **Settings**, with a JPEG
+  quality slider (1–100). JPEG flattens transparency onto white.
+- **Quick save**: a new **Quick Save** toolbar button writes the crop to a
+  folder from **Settings** (default: your Pictures folder) with a
+  time-stamped name (`snaprs-YYYYMMDD-HHMMSS.png`/`.jpg`), no dialog. A
+  taken name gets a `-2`, `-3`, ... suffix.
+- New `export` module for encoding, file naming and the quick-save path.
+
+### Changed
+
+- The toolbar **Save** button now uses the chosen format (its label reads
+  **Save PNG** or **Save JPEG**); the copy failure hint mentions **Save**.
+- `image` crate now enables the `jpeg` feature; `windows-sys` enables
+  `Win32_System_SystemInformation` for the local-time call.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added
